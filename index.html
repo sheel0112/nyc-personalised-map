@@ -557,14 +557,20 @@ const near=()=>me&&me.lat>40.5&&me.lat<40.95?me:HOTEL;
 const fromPhoton=f=>{const p=f.properties||{},c=f.geometry?.coordinates||[];const st=[p.housenumber,p.street].filter(Boolean).join(' ');
   return{name:p.name||st||'',lat:+c[1],lon:+c[0],addr:[st,p.locality||p.district].filter(Boolean).join(', '),area:p.locality||p.district||'',type:p.osm_value||'',key:p.osm_key||'',cuisine:''}};
 const fromNom=r=>({name:r.name||r.display_name.split(',')[0],lat:+r.lat,lon:+r.lon,addr:fmtAddr(r.address)||r.display_name.split(',').slice(0,3).join(','),area:r.address?.neighbourhood||r.address?.suburb||'',type:r.type||'',key:r.category||'',cuisine:r.extratags?.cuisine||''});
-async function photon(q){const c=near();const u=`https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&lat=${c.lat}&lon=${c.lon}&limit=8&lang=en&bbox=-74.10,40.54,-73.70,40.92`;
-  const r=await fetch(u);if(!r.ok)throw 0;return((await r.json()).features||[]).map(fromPhoton)}
-async function nominatim(q){const u='https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&extratags=1&limit=6&countrycodes=us&bounded=1&viewbox=-74.10,40.92,-73.70,40.54&q='+encodeURIComponent(q);
-  const r=await fetch(u,{headers:{'Accept-Language':'en'}});if(!r.ok)throw 0;return(await r.json()).map(fromNom)}
+let findAbort=null;
+const getJSON=async(u,ms=7000)=>{const ac=new AbortController(),t=setTimeout(()=>ac.abort(),ms);findAbort?.signal.addEventListener('abort',()=>ac.abort());
+  try{const r=await fetch(u,{signal:ac.signal});if(!r.ok)throw new Error('http '+r.status);return await r.json()}finally{clearTimeout(t)}};
+async function photon(q){const c=near();return((await getJSON(`https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&lat=${c.lat}&lon=${c.lon}&limit=8&lang=en&bbox=-74.10,40.54,-73.70,40.92`)).features||[]).map(fromPhoton)}
+async function nominatim(q){return(await getJSON('https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&extratags=1&limit=6&countrycodes=us&bounded=1&viewbox=-74.10,40.92,-73.70,40.54&accept-language=en&q='+encodeURIComponent(q),9000)).map(fromNom)}
+/* other spellings worth trying: numbers as digits ("thirteen" → 13), no apostrophes, fewer words */
+const NUMW={one:1,two:2,three:3,four:4,five:5,six:6,seven:7,eight:8,nine:9,ten:10,eleven:11,twelve:12,thirteen:13,fourteen:14,fifteen:15,sixteen:16,seventeen:17,eighteen:18,nineteen:19,twenty:20,thirty:30,forty:40,fifty:50,hundred:100,first:'1st',second:'2nd',third:'3rd'};
+const variants=q=>{const out=[],add=v=>{v=v.trim();if(v.length>=3&&!out.includes(v)&&v.toLowerCase()!==q.toLowerCase())out.push(v)};
+  add(q.replace(/\b[a-z]+\b/gi,w=>NUMW[w.toLowerCase()]??w));add(q.replace(/[’']/g,''));
+  const ws=q.split(/\s+/).filter(w=>w.length>2);if(ws.length>1)add(ws.sort((a,b)=>b.length-a.length)[0]);return out.slice(0,2)};
 function showResults(list,q){
   const own=all().filter(p=>norm(p.name).includes(norm(q))||norm(q).includes(norm(p.name))).slice(0,3);
   const ownHTML=own.map(p=>`<button type="button" class="res" data-own="${esc(p.id)}"><b>${esc(p.name)}</b><small>Already on your map · ${esc(p.addr||p.area||'')}</small></button>`).join('');
-  if(!list.length&&!own.length){$('#fResults').innerHTML='<div class="note">Nothing found. Check the spelling, try fewer words, or use “Look up on Google Maps” and paste the link below.</div>';return}
+  if(!list.length&&!own.length){$('#fResults').innerHTML=`<div class="note">No match for “${esc(q)}”. Small or new places can be missing or listed under another spelling. Try fewer words, or tap “Look up on Google Maps”, then paste the link below.</div>`;return}
   $('#fResults').innerHTML=ownHTML+list.map((r,i)=>`<button type="button" class="res" data-i="${i}"><b>${esc(r.name)}</b><small>${esc(r.addr||'New York')}${r.type?' · '+esc(r.type.replace(/_/g,' ')):''} · ${walk(dist(near().lat,near().lon,r.lat,r.lon))} away</small></button>`).join('');
   $('#fResults').onclick=e=>{const b=e.target.closest('.res');if(!b)return;
     if(b.dataset.own){$('#dlg').close();openPlace(b.dataset.own);return}
@@ -573,15 +579,21 @@ function showResults(list,q){
     if(!$('#fTip').value.trim())$('#fTip').value=[r.type.replace(/_/g,' '),r.cuisine&&r.cuisine.replace(/[_;]/g,', ')].filter(Boolean).join(' · ');
     $('#fLocSt').textContent='Found: '+(newAddr||'location set')+' ✓';$('#fResults').innerHTML='';gq()}}
 async function findPlace(full=true){const q=$('#fFind').value.trim();if(q.length<3)return;const seq=++findSeq;
-  if(full){$('#fFindGo').disabled=true;$('#fResults').innerHTML='<div class="note">Searching…</div>'}
-  try{let list=await photon(q).catch(()=>[]);
-    if(full&&list.length<3){const extra=await nominatim(q.replace(/[’']s\b/gi,'s')).catch(()=>[]);
-      for(const r of extra)if(!list.some(x=>dist(x.lat,x.lon,r.lat,r.lon)<40&&norm(x.name)===norm(r.name)))list.push(r)}
-    list=list.filter(r=>isFinite(r.lat)&&isFinite(r.lon)&&r.name);
-    if(seq!==findSeq)return;showResults(list.slice(0,8),q)}
-  catch(e){if(seq===findSeq)$('#fResults').innerHTML='<div class="note">Search needs signal. You can still pick the spot on the map.</div>'}
-  finally{if(seq===findSeq)$('#fFindGo').disabled=false}}
-$('#fFind').addEventListener('input',()=>{clearTimeout(findT);if($('#fFind').value.trim().length>=3)findT=setTimeout(()=>findPlace(false),700)});
+  findAbort?.abort();findAbort=new AbortController();
+  $('#fResults').innerHTML=`<div class="note">Searching for “${esc(q)}”…</div>`;if(full)$('#fFindGo').disabled=true;
+  let failed=0;const merge=(list,extra)=>{for(const r of extra)if(!list.some(x=>dist(x.lat,x.lon,r.lat,r.lon)<40&&norm(x.name)===norm(r.name)))list.push(r);return list};
+  const tryP=async v=>{try{return await photon(v)}catch(e){failed++;return[]}};
+  let list=await tryP(q);
+  if(seq===findSeq&&list.length<2)for(const v of variants(q)){merge(list,await tryP(v));if(list.length>=3||seq!==findSeq)break}
+  if(seq===findSeq&&(full||failed)&&list.length<3){try{merge(list,await nominatim(q.replace(/[’']s\b/gi,'s')))}catch(e){failed++}}
+  if(seq!==findSeq)return;
+  list=list.filter(r=>isFinite(r.lat)&&isFinite(r.lon)&&r.name);
+  if(!list.length&&failed&&!navigator.onLine)$('#fResults').innerHTML='<div class="note">Search needs signal. You can still pick the spot on the map.</div>';
+  else if(!list.length&&failed)$('#fResults').innerHTML='<div class="note">The search service didn’t answer. Tap Search to try again, or use “Look up on Google Maps”.</div>';
+  else showResults(list.slice(0,8),q);
+  $('#fFindGo').disabled=false}
+$('#fFind').addEventListener('input',()=>{clearTimeout(findT);findSeq++;findAbort?.abort();const v=$('#fFind').value.trim();
+  $('#fResults').innerHTML=v.length>=3?`<div class="note">Searching for “${esc(v)}”…</div>`:'';if(v.length>=3)findT=setTimeout(()=>findPlace(false),600)});
 $('#fFindGo').onclick=()=>findPlace(true);$('#fFind').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();findPlace()}});
 $('#fPick').onclick=()=>{$('#dlg').close();picking=true;$('#cross').style.display='block';$('#pickbar').style.display='flex';sheet.style.display='none';$('#fabs').style.display='none'};
 const endPick=()=>{picking=false;$('#cross').style.display='none';$('#pickbar').style.display='none';sheet.style.display='';$('#fabs').style.display='';$('#dlg').showModal()};
