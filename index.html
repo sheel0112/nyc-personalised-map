@@ -191,7 +191,7 @@ dialog::backdrop{background:rgba(0,0,0,.4)}
   <div class="note" id="dlgNote">Shared with anyone you’ve shared this map with. Adding needs signal.</div>
   <div class="fld" id="findBox" hidden><span>Find it by name</span>
     <div class="locrow"><input id="fFind" type="search" enterkeyhint="search" placeholder="e.g. Raines Law Room" style="flex:1 1 180px"><button type="button" class="btn pri" id="fFindGo">Search</button></div>
-    <div id="fResults"></div><div class="note" id="fFindNote" style="margin:6px 0 0">Searches OpenStreetMap places in New York City.</div></div>
+    <div id="fResults"></div><div class="note" id="fFindNote" style="margin:6px 0 0">Results appear as you type, nearest first. Typos are OK.</div></div>
   <label class="fld"><span>Name</span><input id="fName" required maxlength="80" placeholder="e.g. Raines Law Room"></label>
   <label class="fld"><span>What it’s known for</span><textarea id="fTip" maxlength="300" placeholder="Speakeasy, ring the bell…"></textarea></label>
   <label class="fld"><span>Type</span><select id="fCat"></select></label>
@@ -525,20 +525,38 @@ const guessCat=r=>{const t=(r.type||'')+' '+(r.category||''),cu=(r.extratags?.cu
   if(/cafe|coffee/.test(t+cu))return'coffee';if(/breakfast|pancake|diner/.test(cu+n))return'breakfast';
   if(/shop|mall|department_store/.test(t))return'shops';if(/viewpoint|attraction|aerialway/.test(t))return'views';return'added'};
 const fmtAddr=a=>{if(!a)return'';const st=[a.house_number,a.road].filter(Boolean).join(' ');return[st,a.neighbourhood||a.suburb||a.city_district].filter(Boolean).join(', ')};
-let finding=false;
-async function findPlace(){const q=$('#fFind').value.trim();if(!q||finding)return;finding=true;$('#fFindGo').disabled=true;$('#fResults').innerHTML='<div class="note">Searching…</div>';
-  try{const u='https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&extratags=1&limit=6&countrycodes=us&bounded=1&viewbox=-74.10,40.92,-73.70,40.54&q='+encodeURIComponent(q);
-    const res=await fetch(u,{headers:{'Accept-Language':'en'}});if(!res.ok)throw 0;const list=await res.json();
-    if(!list.length){$('#fResults').innerHTML='<div class="note">Nothing found. Try a shorter name, or use Google Maps and paste the link below.</div>';return}
-    $('#fResults').innerHTML=list.map((r,i)=>`<button type="button" class="res" data-i="${i}"><b>${esc(r.name||r.display_name.split(',')[0])}</b><small>${esc(fmtAddr(r.address)||r.display_name.split(',').slice(1,3).join(','))} · ${esc((r.type||'').replace(/_/g,' '))}</small></button>`).join('');
-    $('#fResults').onclick=e=>{const b=e.target.closest('.res');if(!b)return;const r=list[+b.dataset.i];
-      newLL=[+(+r.lat).toFixed(6),+(+r.lon).toFixed(6)];newAddr=fmtAddr(r.address)||r.display_name.split(',').slice(0,3).join(',');newArea=r.address?.neighbourhood||r.address?.suburb||'';
-      $('#fName').value=(r.name||$('#fName').value||q).slice(0,80);const c=guessCat(r);$('#fCat').value=c;
-      if(!$('#fTip').value.trim()){const cu=r.extratags?.cuisine;$('#fTip').value=[(r.type||'').replace(/_/g,' '),cu&&cu.replace(/[_;]/g,', ')].filter(Boolean).join(' · ')}
-      $('#fLocSt').textContent='Found: '+newAddr+' ✓';$('#fResults').innerHTML='';gq()}}
-  catch(e){$('#fResults').innerHTML='<div class="note">Search needs signal. You can still pick the spot on the map.</div>'}
-  finally{finding=false;$('#fFindGo').disabled=false}}
-$('#fFindGo').onclick=findPlace;$('#fFind').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();findPlace()}});
+let finding=false,findSeq=0,findT=null;
+const norm=x=>String(x||'').toLowerCase().replace(/[’'`]/g,'').replace(/[^a-z0-9]+/g,' ').trim();
+const near=()=>me&&me.lat>40.5&&me.lat<40.95?me:HOTEL;
+const fromPhoton=f=>{const p=f.properties||{},c=f.geometry?.coordinates||[];const st=[p.housenumber,p.street].filter(Boolean).join(' ');
+  return{name:p.name||st||'',lat:+c[1],lon:+c[0],addr:[st,p.locality||p.district].filter(Boolean).join(', '),area:p.locality||p.district||'',type:p.osm_value||'',key:p.osm_key||'',cuisine:''}};
+const fromNom=r=>({name:r.name||r.display_name.split(',')[0],lat:+r.lat,lon:+r.lon,addr:fmtAddr(r.address)||r.display_name.split(',').slice(0,3).join(','),area:r.address?.neighbourhood||r.address?.suburb||'',type:r.type||'',key:r.category||'',cuisine:r.extratags?.cuisine||''});
+async function photon(q){const c=near();const u=`https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&lat=${c.lat}&lon=${c.lon}&limit=8&lang=en&bbox=-74.10,40.54,-73.70,40.92`;
+  const r=await fetch(u);if(!r.ok)throw 0;return((await r.json()).features||[]).map(fromPhoton)}
+async function nominatim(q){const u='https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&extratags=1&limit=6&countrycodes=us&bounded=1&viewbox=-74.10,40.92,-73.70,40.54&q='+encodeURIComponent(q);
+  const r=await fetch(u,{headers:{'Accept-Language':'en'}});if(!r.ok)throw 0;return(await r.json()).map(fromNom)}
+function showResults(list,q){
+  const own=all().filter(p=>norm(p.name).includes(norm(q))||norm(q).includes(norm(p.name))).slice(0,3);
+  const ownHTML=own.map(p=>`<button type="button" class="res" data-own="${esc(p.id)}"><b>${esc(p.name)}</b><small>Already on your map · ${esc(p.addr||p.area||'')}</small></button>`).join('');
+  if(!list.length&&!own.length){$('#fResults').innerHTML='<div class="note">Nothing found. Check the spelling, try fewer words, or use “Look up on Google Maps” and paste the link below.</div>';return}
+  $('#fResults').innerHTML=ownHTML+list.map((r,i)=>`<button type="button" class="res" data-i="${i}"><b>${esc(r.name)}</b><small>${esc(r.addr||'New York')}${r.type?' · '+esc(r.type.replace(/_/g,' ')):''} · ${walk(dist(near().lat,near().lon,r.lat,r.lon))} away</small></button>`).join('');
+  $('#fResults').onclick=e=>{const b=e.target.closest('.res');if(!b)return;
+    if(b.dataset.own){$('#dlg').close();openPlace(b.dataset.own);return}
+    const r=list[+b.dataset.i];newLL=[+r.lat.toFixed(6),+r.lon.toFixed(6)];newAddr=r.addr;newArea=r.area;
+    $('#fName').value=(r.name||$('#fName').value||q).slice(0,80);$('#fCat').value=guessCat({type:r.type,category:r.key,name:r.name,extratags:{cuisine:r.cuisine}});
+    if(!$('#fTip').value.trim())$('#fTip').value=[r.type.replace(/_/g,' '),r.cuisine&&r.cuisine.replace(/[_;]/g,', ')].filter(Boolean).join(' · ');
+    $('#fLocSt').textContent='Found: '+(newAddr||'location set')+' ✓';$('#fResults').innerHTML='';gq()}}
+async function findPlace(full=true){const q=$('#fFind').value.trim();if(q.length<3)return;const seq=++findSeq;
+  if(full){$('#fFindGo').disabled=true;$('#fResults').innerHTML='<div class="note">Searching…</div>'}
+  try{let list=await photon(q).catch(()=>[]);
+    if(full&&list.length<3){const extra=await nominatim(q.replace(/[’']s\b/gi,'s')).catch(()=>[]);
+      for(const r of extra)if(!list.some(x=>dist(x.lat,x.lon,r.lat,r.lon)<40&&norm(x.name)===norm(r.name)))list.push(r)}
+    list=list.filter(r=>isFinite(r.lat)&&isFinite(r.lon)&&r.name);
+    if(seq!==findSeq)return;showResults(list.slice(0,8),q)}
+  catch(e){if(seq===findSeq)$('#fResults').innerHTML='<div class="note">Search needs signal. You can still pick the spot on the map.</div>'}
+  finally{if(seq===findSeq)$('#fFindGo').disabled=false}}
+$('#fFind').addEventListener('input',()=>{clearTimeout(findT);if($('#fFind').value.trim().length>=3)findT=setTimeout(()=>findPlace(false),700)});
+$('#fFindGo').onclick=()=>findPlace(true);$('#fFind').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();findPlace()}});
 $('#fPick').onclick=()=>{$('#dlg').close();picking=true;$('#cross').style.display='block';$('#pickbar').style.display='flex';sheet.style.display='none';$('#fabs').style.display='none'};
 const endPick=()=>{picking=false;$('#cross').style.display='none';$('#pickbar').style.display='none';sheet.style.display='';$('#fabs').style.display='';$('#dlg').showModal()};
 $('#pickOk').onclick=()=>{newAddr='';newArea='';const s=map.getSize(),c=map.containerPointToLatLng([s.x/2,s.y/2]);newLL=[+c.lat.toFixed(6),+c.lng.toFixed(6)];$('#fLocSt').textContent='Set on the map ✓';$('#fPaste').value='';endPick()};
