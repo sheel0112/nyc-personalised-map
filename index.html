@@ -1,0 +1,569 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>NYC trip map</title>
+<meta name="claude:search" content="An interactive map of New York City for a December trip, with pins for bagels, dumplings, pizza, chocolate cake, coffee, jazz bars, views and shops. Tap a pin to see what it is known for, or tap a route to see a walking route drawn street by street, including two Christmas lights walks. Works like a simple Google Maps-style street map drawn into the page, with a bottom sheet of routes, places and a day-by-day plan.">
+<link rel="stylesheet" href="leaflet.css">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" href="icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="NYC Map">
+<meta name="theme-color" content="#c8102e">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a friendly pocket map for two people on a birthday trip, quick to read on a phone in the cold.
+   IDEA: the folded street map you carry in your coat, with your own pins, routes and plan drawn on it.
+   PICTURE: the full-screen street map itself, Christmas routes in red and green always drawn on top.
+   COLOUR and TYPE: map paper and river blue, Christmas red #c8102e and evergreen #0a7d3b, a colour per food type; Figtree.
+   LAYOUT: map fills the screen, search and filters float on top, a bottom sheet holds routes, places and days. */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#161a22);--ink:light-dark(#17191e,#eef0f4);--mut:light-dark(#5d6470,#a3abb8);--line:light-dark(#e6e3dc,#2c3340);--card:light-dark(#ffffff,#1d222c);--soft:light-dark(#f4f2ee,#232a35);--red:#c8102e;--green:#0a7d3b;--acc:light-dark(#0b5cad,#6fb1ff)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.45 Figtree,system-ui,-apple-system,sans-serif;overflow:hidden;-webkit-tap-highlight-color:transparent}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+[hidden]{display:none!important}
+:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+#map{position:fixed;inset:0;background:#aad3ea}
+.leaflet-container{font:inherit;background:transparent}
+#top{position:fixed;z-index:1000;left:0;right:0;top:0;padding:calc(env(safe-area-inset-top) + 10px) 12px 0;pointer-events:none}
+#top>*{pointer-events:auto}
+.search{display:flex;align-items:center;gap:8px;background:var(--card);border-radius:14px;box-shadow:0 2px 10px rgba(0,0,0,.16);padding:0 6px 0 14px;height:48px;max-width:560px}
+.search input{flex:1;border:0;background:transparent;font-size:16px;height:100%;outline:none}
+.search svg{flex:none;opacity:.6}
+.iconbtn{width:40px;height:40px;border:0;border-radius:10px;background:transparent;display:grid;place-items:center;color:var(--mut)}
+.chips{display:flex;gap:8px;overflow-x:auto;padding:10px 2px 8px;scrollbar-width:none;max-width:100%}
+.chips::-webkit-scrollbar{display:none}
+.chip{flex:none;display:flex;align-items:center;gap:6px;height:36px;padding:0 13px 0 10px;border-radius:18px;border:0;background:var(--card);box-shadow:0 1px 5px rgba(0,0,0,.14);font-weight:600;font-size:14px;white-space:nowrap}
+.chip i{width:10px;height:10px;border-radius:50%;background:var(--c)}
+.chip[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.chip[aria-pressed=true] i{box-shadow:0 0 0 2px var(--bg)}
+</style>
+<div id="map" aria-label="Map of New York City"></div>
+<div id="top">
+  <label class="search"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
+    <input id="q" type="search" placeholder="Search places, areas, food…" autocomplete="off" enterkeyhint="search">
+    <button class="iconbtn" id="qx" aria-label="Clear search" hidden>✕</button></label>
+  <div class="chips" id="chips" role="toolbar" aria-label="Filter by type"></div>
+</div>
+
+<style>
+.fabs{position:fixed;z-index:1001;right:12px;display:flex;flex-direction:column;gap:10px;transition:bottom .25s}
+.fab{width:46px;height:46px;border-radius:14px;border:0;background:var(--card);box-shadow:0 2px 10px rgba(0,0,0,.2);display:grid;place-items:center;color:var(--ink)}
+.fab.on{background:#1a73e8;color:#fff}
+.fab.add{background:var(--red);color:#fff;width:52px;height:52px;border-radius:16px}
+#sheet{position:fixed;z-index:1002;left:0;right:0;bottom:0;background:var(--bg);border-radius:20px 20px 0 0;box-shadow:0 -4px 24px rgba(0,0,0,.18);display:flex;flex-direction:column;height:var(--h,210px);max-height:calc(100dvh - env(safe-area-inset-top) - 60px);transition:height .25s ease;padding-bottom:env(safe-area-inset-bottom)}
+#sheet.drag{transition:none}
+@media(min-width:900px){#sheet{left:12px;right:auto;width:400px;bottom:12px;border-radius:20px;max-height:calc(100dvh - 130px)}}
+.grab{flex:none;height:26px;display:grid;place-items:center;touch-action:none;cursor:grab}
+.grab::before{content:"";width:40px;height:5px;border-radius:3px;background:var(--line)}
+.tabs{flex:none;display:flex;gap:4px;padding:0 14px 8px;border-bottom:1px solid var(--line)}
+.tab{flex:1;height:38px;border:0;border-radius:10px;background:transparent;font-weight:700;font-size:15px;color:var(--mut)}
+.tab[aria-selected=true]{background:var(--soft);color:var(--ink)}
+.body{flex:1;overflow-y:auto;overscroll-behavior:contain;padding:10px 14px 24px;-webkit-overflow-scrolling:touch}
+.note{font-size:13px;color:var(--mut);margin:2px 2px 10px}
+#sheet.mini .tabs{border-bottom:0}
+#sheet.mini .body{visibility:hidden}
+</style>
+<div class="fabs" id="fabs">
+  <button class="fab" id="locBtn" aria-label="Show where I am" title="Where am I" hidden><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/><circle cx="12" cy="12" r="8"/></svg></button>
+  <button class="fab" id="fitHotel" aria-label="Centre on the Grayson Hotel" title="Hotel"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M3 18v-7h2v4h14v-2a3 3 0 0 0-3-3h-6v5H5V7H3v11zm4-6a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM3 19h18v2H3z"/></svg></button>
+  <button class="fab" id="fitAll" aria-label="Show every pin" title="All"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+  <button class="fab add" id="addBtn" aria-label="Add a place" title="Add a place"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
+</div>
+<section id="sheet" aria-label="Routes, places and plan">
+  <div class="grab" id="grab" role="button" aria-label="Drag to resize panel" tabindex="0"></div>
+  <div class="tabs" role="tablist">
+    <button class="tab" role="tab" data-tab="routes" aria-selected="true">Routes</button>
+    <button class="tab" role="tab" data-tab="places" aria-selected="false">Places</button>
+    <button class="tab" role="tab" data-tab="days" aria-selected="false">Days</button>
+  </div>
+  <div class="body" id="body"></div>
+</section>
+
+<style>
+.rcard{display:flex;gap:12px;align-items:flex-start;width:100%;text-align:left;border:1px solid var(--line);background:var(--card);border-radius:14px;padding:12px;margin-bottom:10px}
+.rcard .bar{flex:none;width:6px;align-self:stretch;border-radius:3px;background:var(--c)}
+.rcard b{display:block;font-size:16px;line-height:1.25}
+.rcard small{display:block;color:var(--mut);font-size:13px;margin-top:3px}
+.rcard .km{flex:none;margin-left:auto;font-weight:800;font-size:15px;white-space:nowrap}
+.tag{display:inline-block;font-size:12px;font-weight:700;border-radius:6px;padding:1px 7px;margin-right:6px;background:var(--c);color:#fff;vertical-align:1px}
+.row{display:flex;align-items:center;gap:12px;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);background:transparent;padding:10px 2px;min-height:56px}
+.row .ic{flex:none;width:34px;height:34px;border-radius:50%;background:var(--c);display:grid;place-items:center;color:#fff}
+.row .t{flex:1}
+.row .t b{display:block;font-size:15px;font-weight:700;line-height:1.25}
+.row .t small{display:block;color:var(--mut);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row .d{flex:none;font-size:13px;color:var(--mut);white-space:nowrap}
+.tick{color:var(--green);font-weight:800}
+.hd{font-size:13px;font-weight:700;color:var(--mut);margin:14px 2px 4px}
+.day{border:1px solid var(--line);border-radius:14px;padding:12px 14px;margin-bottom:12px;background:var(--card)}
+.day h3{margin:0 0 6px;font-size:17px}
+.it{display:grid;grid-template-columns:76px 1fr;gap:10px;padding:7px 0;border-top:1px solid var(--line);font-size:15px}
+.it:first-of-type{border-top:0}
+.it .tm{font-weight:800;white-space:nowrap}
+.it button{border:0;background:none;padding:0;text-align:left;color:var(--acc);font-weight:600;text-decoration:underline;text-underline-offset:3px}
+</style>
+
+<style>
+.det h2{font-size:24px;line-height:1.1;margin:2px 0 6px;text-wrap:balance}
+.det .back{border:0;background:var(--soft);border-radius:10px;height:36px;padding:0 12px;font-weight:700;font-size:14px;margin-bottom:10px}
+.det p{margin:6px 0 10px}
+.det .addr{color:var(--mut);font-size:14px}
+.det .flag{display:inline-block;background:light-dark(#fff4d6,#3a3115);color:light-dark(#6a4b00,#ffd98a);border-radius:8px;padding:3px 9px;font-size:13px;font-weight:700;margin:2px 0 8px}
+.acts{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 14px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:44px;padding:0 16px;border-radius:12px;border:1px solid var(--line);background:var(--card);font-weight:700;font-size:15px;text-decoration:none;color:var(--ink)}
+.btn.pri{background:var(--acc);border-color:var(--acc);color:light-dark(#fff,#0b1a2e)}
+.btn.on{background:var(--green);border-color:var(--green);color:#fff}
+.btn.danger{color:var(--red)}
+.stops{list-style:none;margin:8px 0 0;padding:0}
+.stops li{position:relative;padding:0 0 0 40px;min-height:44px}
+.stops li .n{position:absolute;left:0;top:0;width:28px;height:28px;border-radius:50%;background:var(--c);color:#fff;font-weight:800;font-size:14px;display:grid;place-items:center}
+.stops li:not(:last-child)::before{content:"";position:absolute;left:13px;top:28px;bottom:0;width:2px;background:var(--c);opacity:.35}
+.stops li button.nm{border:0;background:none;padding:3px 0 0;font-weight:700;font-size:15px;text-align:left}
+.stops li small{display:block;color:var(--mut);font-size:13px}
+.stops li .leg{display:block;font-size:12px;color:var(--mut);padding:4px 0 10px;font-weight:600}
+</style>
+
+<style>
+.pin{width:30px;height:30px;border-radius:50% 50% 50% 4px;transform:rotate(-45deg);background:var(--c);border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,.35);display:grid;place-items:center;transition:transform .15s}
+.pin svg{transform:rotate(45deg)}
+.pin.sm{width:24px;height:24px}
+.pin.sm svg{width:13px;height:13px}
+.mk{position:relative}
+.mk.sel .pin{transform:rotate(-45deg) scale(1.3)}
+.mk.dim{opacity:.28}
+.mk .badge{position:absolute;right:-8px;top:-10px;min-width:20px;height:20px;border-radius:10px;background:#fff;color:#111;font-size:12px;font-weight:800;display:none;place-items:center;padding:0 5px;box-shadow:0 1px 4px rgba(0,0,0,.35)}
+.mk.num .badge{display:grid}
+.mk .ok{position:absolute;left:-6px;top:-8px;width:16px;height:16px;border-radius:50%;background:var(--green);border:2px solid #fff;display:none}
+.mk.been .ok{display:block}
+.mk .lb{position:absolute;left:30px;top:2px;white-space:nowrap;font-size:12px;font-weight:700;color:#1a1a1a;text-shadow:0 0 3px #fff,0 0 3px #fff,0 0 3px #fff;display:none;pointer-events:none}
+.z15 .mk.key .lb,.z16 .mk .lb{display:block}
+.start{background:#fff;color:var(--c);border:2.5px solid var(--c);border-radius:12px;font-weight:800;font-size:12px;padding:3px 8px 3px 6px;white-space:nowrap;box-shadow:0 2px 8px rgba(0,0,0,.3);display:inline-flex;gap:4px;align-items:center;transform:translate(-50%,calc(-100% - 40px))}
+.start.np{transform:translate(-50%,calc(-100% - 10px))}
+.zlo .start{display:none}
+.start::after{content:"";position:absolute;left:50%;bottom:-8px;margin-left:-6px;border:6px solid transparent;border-top-color:var(--c)}
+.leaflet-control-attribution{font-size:10px;background:rgba(255,255,255,.75)!important}
+.leaflet-control-zoom{border:0!important;box-shadow:0 2px 10px rgba(0,0,0,.2)!important;border-radius:12px!important;overflow:hidden}
+.leaflet-control-zoom a{width:40px!important;height:40px!important;line-height:40px!important;background:var(--card)!important;color:var(--ink)!important;border-color:var(--line)!important}
+@media(max-width:899px){.leaflet-control-zoom{display:none}}
+#loading{position:fixed;z-index:999;left:50%;top:50%;transform:translate(-50%,-50%);background:var(--card);border-radius:12px;padding:10px 16px;font-weight:700;font-size:14px;box-shadow:0 2px 12px rgba(0,0,0,.2)}
+#toast{position:fixed;z-index:1100;left:50%;top:calc(env(safe-area-inset-top) + 110px);transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:12px;font-weight:600;font-size:14px;max-width:min(92vw,420px);text-align:center;display:none}
+#pickbar{position:fixed;z-index:1003;left:12px;right:12px;bottom:calc(env(safe-area-inset-bottom) + 14px);background:var(--card);border-radius:16px;box-shadow:0 4px 18px rgba(0,0,0,.25);padding:12px;display:none;gap:8px;align-items:center;max-width:520px;margin:auto}
+#pickbar span{flex:1;font-weight:600;font-size:15px}
+#cross{position:fixed;z-index:999;left:50%;top:50%;width:34px;height:34px;margin:-34px 0 0 -17px;display:none;pointer-events:none}
+</style>
+<div id="loading">Drawing New York…</div>
+<div id="toast" role="status" aria-live="polite"></div>
+<svg id="cross" viewBox="0 0 24 24"><path d="M12 2C8 2 5 5 5 9c0 5 7 13 7 13s7-8 7-13c0-4-3-7-7-7z" fill="#ff7a00" stroke="#fff" stroke-width="1.5"/><circle cx="12" cy="9" r="2.6" fill="#fff"/></svg>
+<div id="pickbar"><span>Move the map so the pin sits on the spot</span><button class="btn" id="pickCancel">Cancel</button><button class="btn pri" id="pickOk">Use this spot</button></div>
+
+<style>
+dialog{border:0;border-radius:18px;padding:0;width:min(94vw,480px);background:var(--bg);color:var(--ink);box-shadow:0 10px 40px rgba(0,0,0,.35)}
+dialog::backdrop{background:rgba(0,0,0,.4)}
+.dlg{padding:18px}
+.dlg h2{margin:0 0 4px;font-size:21px}
+.fld{display:block;margin:12px 0}
+.fld span{display:block;font-size:13px;font-weight:700;color:var(--mut);margin-bottom:4px}
+.fld input,.fld select,.fld textarea{width:100%;font-size:16px;border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:var(--card)}
+.fld textarea{min-height:64px;resize:vertical}
+.locrow{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.locrow .st{font-size:14px;color:var(--mut);flex:1 1 140px}
+.dlg .acts{justify-content:flex-end;margin-bottom:0}
+.res{display:block;width:100%;text-align:left;border:1px solid var(--line);background:var(--card);border-radius:10px;padding:9px 12px;margin-top:6px;font-size:15px}
+.res b{display:block;font-weight:700}.res small{color:var(--mut);font-size:13px}
+.err{color:var(--red);font-size:14px;font-weight:600;min-height:1.2em;margin:4px 0 0}
+</style>
+<dialog id="dlg"><form class="dlg" id="addForm" method="dialog">
+  <h2>Add a place</h2>
+  <div class="note" id="dlgNote">Shared with anyone you’ve shared this map with. Adding needs signal.</div>
+  <div class="fld" id="findBox" hidden><span>Find it by name</span>
+    <div class="locrow"><input id="fFind" type="search" enterkeyhint="search" placeholder="e.g. Raines Law Room" style="flex:1 1 180px"><button type="button" class="btn pri" id="fFindGo">Search</button></div>
+    <div id="fResults"></div><div class="note" id="fFindNote" style="margin:6px 0 0">Searches OpenStreetMap places in New York City.</div></div>
+  <label class="fld"><span>Name</span><input id="fName" required maxlength="80" placeholder="e.g. Raines Law Room"></label>
+  <label class="fld"><span>What it’s known for</span><textarea id="fTip" maxlength="300" placeholder="Speakeasy, ring the bell…"></textarea></label>
+  <label class="fld"><span>Type</span><select id="fCat"></select></label>
+  <div class="fld"><span>Where</span>
+    <div class="locrow"><button type="button" class="btn" id="fPick">Pick on map</button><a class="btn" id="fGmaps" href="https://www.google.com/maps" target="_blank" rel="noopener">Look up on Google Maps</a></div>
+    <div class="st" id="fLocSt" style="margin-top:6px;font-size:14px;color:var(--mut)">Not set yet</div>
+    <label class="fld" style="margin:8px 0 0"><span>…or paste a full Google Maps link</span><input id="fPaste" inputmode="url" placeholder="https://www.google.com/maps/…@40.73,-73.99…"></label>
+  </div>
+  <label class="fld"><span>Added by</span><input id="fBy" maxlength="30" placeholder="Sam or Liv"></label>
+  <p class="err" id="fErr"></p>
+  <div class="acts"><button type="button" class="btn" id="fCancel">Cancel</button><button type="submit" class="btn pri" id="fSave">Save place</button></div>
+</form></dialog>
+<dialog id="confirm"><div class="dlg"><h2 id="cTitle">Remove place?</h2><p id="cText"></p><div class="acts"><button class="btn" id="cNo">Keep</button><button class="btn pri" id="cYes" style="background:var(--red);border-color:var(--red)">Remove</button></div></div></dialog>
+
+<script src="leaflet.js"></script>
+<script>
+{
+const STANDALONE=true;
+const PLACES=[{"id":"grayson","name":"Grayson Hotel","cat":"hotel","tip":"Your base for the trip, a block from Bryant Park.","addr":"30 W 39th St","area":"Midtown","lat":40.752012,"lon":-73.983303},{"id":"maison-pickle","name":"Maison Pickle","cat":"cake","tip":"Booked for Mon 14 Dec at 5pm. Famous for its towering 24-layer chocolate cake.","addr":"2315 Broadway (at W 84th St)","note":"Booked: Mon 14 Dec, 5pm","area":"Upper West Side","lat":40.786797,"lon":-73.977777},{"id":"radio-city","name":"Radio City Music Hall: Rockettes","cat":"booked","tip":"Christmas Spectacular, booked for Liv’s birthday.","addr":"1260 6th Ave (at W 50th St)","note":"Booked: Mon 14 Dec, 7pm","area":"Midtown","lat":40.760087,"lon":-73.98029},{"id":"cathedrale","name":"Cathédrale","cat":"booked","tip":"Backup birthday dinner after the Rockettes.","addr":"112 E 11th St","note":"Booked: Mon 14 Dec, 9pm (backup)","area":"East Village","lat":40.731693,"lon":-73.989492},{"id":"jin-mei","name":"Jin Mei Dumpling","cat":"dumplings","tip":"Hidden Chinatown counter: 15 pan-fried pork & chive dumplings for about $5. Cash only.","addr":"25B Henry St","area":"Chinatown","lat":40.712788,"lon":-73.997248},{"id":"din","name":"Din Soup Dumplings","cat":"dumplings","tip":"Soup dumplings (xiao long bao) and crispy scallion pancakes.","addr":"164 Montague St, Brooklyn Heights","area":"Brooklyn Heights","lat":40.694353,"lon":-73.992705},{"id":"golden-diner","name":"Golden Diner","cat":"breakfast","tip":"The pancakes people queue for: fluffy stack with honey butter and berries.","addr":"123 Madison St","area":"Chinatown","lat":40.712359,"lon":-73.993733},{"id":"richaud","name":"Richaud Petite Bakery","cat":"cake","tip":"Parisian baker’s baguettes; get the jambon-beurre (ham & butter baguette).","addr":"41 Perry St","area":"West Village","lat":40.735681,"lon":-74.002358},{"id":"ool","name":"Óol","cat":"coffee","tip":"The best hot chocolate on your list, plus cookies and croissants.","addr":"178 Spring St","area":"SoHo","lat":40.724716,"lon":-74.002276},{"id":"paradiso","name":"Caffe Paradiso","cat":"coffee","tip":"The viral latte. Standing room only, around $7–8, and there is usually a line.","addr":"202B Elizabeth St","area":"Nolita","lat":40.721945,"lon":-73.994457},{"id":"lindustrie-wv","name":"L’industrie Pizzeria (West Village)","cat":"pizza","tip":"Cult slices: burrata, and the fig & ricotta. Expect a queue.","addr":"104 Christopher St","group":"L’industrie","area":"West Village","lat":40.733269,"lon":-74.005071},{"id":"lindustrie-wb","name":"L’industrie Pizzeria (Williamsburg)","cat":"pizza","tip":"The original shop. Same cult slices, usually a shorter queue.","addr":"254 S 2nd St, Williamsburg","group":"L’industrie","area":"Williamsburg","lat":40.711888,"lon":-73.958299},{"id":"fornino-gp","name":"Fornino (Greenpoint)","cat":"pizza","tip":"Wood-fired pizza from chef Michael Ayoub, with a big patio.","addr":"849 Manhattan Ave, Greenpoint","group":"Fornino","area":"Greenpoint","lat":40.729163,"lon":-73.953808},{"id":"fornino-to","name":"Fornino (Time Out Market, DUMBO)","cat":"pizza","tip":"Fornino’s wood-fired pies inside Time Out Market, by the Brooklyn Bridge.","addr":"Empire Stores, 55 Water St, DUMBO","group":"Fornino","area":"DUMBO","lat":40.70345,"lon":-73.99128},{"id":"fornino-wb","name":"Fornino (Williamsburg)","cat":"pizza","tip":"The original 2004 Fornino.","addr":"291 Kent Ave, Williamsburg","group":"Fornino","area":"Williamsburg","lat":40.715132,"lon":-73.966595},{"id":"fornino-p6","name":"Fornino (Brooklyn Bridge Park, Pier 6)","cat":"pizza","tip":"Waterfront rooftop branch. Seasonal, so it is probably closed in December.","addr":"Pier 6, Brooklyn Bridge Park","group":"Fornino","note":"Seasonal: check it’s open","area":"Brooklyn Heights","lat":40.69275,"lon":-74.00095},{"id":"hanis","name":"Hani’s Bakery","cat":"cake","tip":"Blackout chocolate cake, PB&J crunch cake, honey cake, triple-chocolate cookies and a great hot chocolate.","addr":"67 Cooper Sq","area":"East Village","lat":40.729243,"lon":-73.99013},{"id":"patoro","name":"Cafe Patoro","cat":"cake","tip":"Brazilian bakery-café by the Seaport. On Liv’s chocolate cake list.","addr":"223 Front St","area":"Seaport","lat":40.707467,"lon":-74.002247},{"id":"lcb-soho","name":"Little Cupcake Bakeshop (SoHo)","cat":"cake","tip":"Home of the Brooklyn Blackout Cake, a dense, fudgy chocolate classic.","addr":"30 Prince St (at Mott St)","group":"Little Cupcake","area":"Nolita","lat":40.723036,"lon":-73.994909},{"id":"lcb-bayridge","name":"Little Cupcake Bakeshop (Bay Ridge)","cat":"cake","tip":"The original shop, about 15 minutes from the Dyker Heights lights. Blackout cake to go.","addr":"9102 3rd Ave, Bay Ridge","group":"Little Cupcake","area":"Bay Ridge","lat":40.620362,"lon":-74.032328},{"id":"claud","name":"Claud","cat":"cake","tip":"Restaurant famous for its simple, very rich devil’s food chocolate cake. Book ahead.","addr":"90 E 10th St","area":"East Village","lat":40.731006,"lon":-73.989721},{"id":"carne-mare","name":"Carne Mare","cat":"cake","tip":"Italian chophouse on Pier 17 whose chocolate cake has 17 layers of espresso cake and chocolate-caramel mousse.","addr":"89 South St, Pier 17","area":"Seaport","lat":40.70575,"lon":-74.00185},{"id":"strip-dt","name":"Strip House (Downtown)","cat":"cake","tip":"Steakhouse with the legendary 24-layer chocolate cake.","addr":"13 E 12th St","group":"Strip House","area":"Greenwich Village","lat":40.734447,"lon":-73.994047},{"id":"strip-mt","name":"Strip House (Midtown)","cat":"cake","tip":"Same 24-layer chocolate cake, five minutes’ walk from the Grayson.","addr":"15 W 44th St","group":"Strip House","area":"Midtown","lat":40.755122,"lon":-73.980745},{"id":"from-lucie","name":"From Lucie","cat":"cake","tip":"Tiny East Village bakery loved for its pretty, delicious cakes.","addr":"64 E 1st St","area":"East Village","lat":40.723926,"lon":-73.989991},{"id":"vanguard","name":"Village Vanguard","cat":"jazz","tip":"The legendary basement jazz club, open since 1935. Book a set.","addr":"178 7th Ave S","area":"West Village","lat":40.736104,"lon":-74.00137},{"id":"smalls","name":"Smalls Jazz Club","cat":"jazz","tip":"Late-night basement club with sets until the early hours.","addr":"183 W 10th St","area":"West Village","lat":40.734278,"lon":-74.002796},{"id":"mezzrow","name":"Mezzrow","cat":"jazz","tip":"Smalls’ sister piano room just up the street. Intimate and quiet.","addr":"163 W 10th St","area":"West Village","lat":40.734397,"lon":-74.00199},{"id":"arthurs","name":"Arthur’s Tavern","cat":"jazz","tip":"Tiny, no-frills bar with live jazz and blues most nights.","addr":"57 Grove St","area":"West Village","lat":40.73308,"lon":-74.003457},{"id":"django","name":"The Django","cat":"jazz","tip":"Moody cellar jazz bar under the Roxy Hotel.","addr":"2 6th Ave (Roxy Hotel)","area":"Tribeca","lat":40.719005,"lon":-74.005174},{"id":"bayeux","name":"Bar Bayeux","cat":"jazz","tip":"Musician-owned Brooklyn bar: nightly jazz, no cover, one-drink minimum.","addr":"1066 Nostrand Ave, Prospect Lefferts Gardens","area":"Prospect Lefferts Gardens","lat":40.660271,"lon":-73.950585},{"id":"ornithology","name":"Ornithology Jazz Club","cat":"jazz","tip":"Bohemian Bushwick jazz club with a grand piano and vegan kitchen.","addr":"6 Suydam St, Bushwick","area":"Bushwick","lat":40.695462,"lon":-73.932263},{"id":"pollys","name":"Polly’s","cat":"jazz","tip":"1920s speakeasy beneath Tanner Smith’s: teapot cocktails, live jazz most Saturdays 6–9pm.","addr":"204 W 55th St","area":"Midtown","lat":40.764453,"lon":-73.981537},{"id":"tomi","name":"Tomi Jazz","cat":"jazz","tip":"Tiny Japanese jazz bar. Walk-ins only, so go early or late.","addr":"239 E 53rd St","note":"Walk-ins only","area":"Midtown East","lat":40.75728,"lon":-73.968385},{"id":"tram-m","name":"Roosevelt Island Tramway","cat":"views","tip":"Cable car over the East River, with incredible views of the skyline and the Queensboro Bridge. Pay with OMNY or a MetroCard.","addr":"E 60th St & 2nd Ave","area":"Upper East Side","lat":40.76126,"lon":-73.96446},{"id":"macys","name":"Macy’s Herald Square: 3rd floor","cat":"shops","tip":"Custom Polo Bear jumpers on the 3rd floor.","addr":"151 W 34th St","area":"Midtown","lat":40.75085,"lon":-73.98905},{"id":"lockwood-astoria","name":"Lockwood (Astoria)","cat":"shops","tip":"Quirky gift and homeware shop: kitsch NYC souvenirs done well.","addr":"32-15 33rd St, Astoria","group":"Lockwood","area":"Astoria","lat":40.76193,"lon":-73.923216},{"id":"lockwood-style","name":"Lockwood Style (Astoria)","cat":"shops","tip":"Lockwood’s clothing and accessories shop.","addr":"33-06 Broadway, Astoria","group":"Lockwood","area":"Astoria","lat":40.761169,"lon":-73.923669},{"id":"lockwood-jh","name":"Lockwood (Jackson Heights)","cat":"shops","tip":"Lockwood’s gift and homeware shop.","addr":"77-13 37th Ave, Jackson Heights","group":"Lockwood","area":"Jackson Heights","lat":40.749267,"lon":-73.888822},{"id":"lockwood-gp","name":"Lockwood (Greenpoint)","cat":"shops","tip":"Lockwood’s Brooklyn shop.","addr":"98 Greenpoint Ave, Greenpoint","group":"Lockwood","area":"Greenpoint","lat":40.730006,"lon":-73.956254},{"id":"apollo-ev","name":"Apollo Bagels (East Village)","cat":"bagels","tip":"Sourdough-fermented, crackly bagels served warm. Expect a line.","addr":"242 E 10th St","group":"Apollo Bagels","area":"East Village","lat":40.72928,"lon":-73.98563},{"id":"apollo-wv","name":"Apollo Bagels (West Village)","cat":"bagels","tip":"Sourdough-fermented, crackly bagels served warm. Expect a line.","addr":"73 Greenwich Ave","group":"Apollo Bagels","area":"West Village","lat":40.736866,"lon":-74.001279},{"id":"apollo-fidi","name":"Apollo Bagels (FiDi)","cat":"bagels","tip":"Sourdough-fermented, crackly bagels served warm. Expect a line.","addr":"41 John St","group":"Apollo Bagels","area":"FiDi","lat":40.709114,"lon":-74.007852},{"id":"apollo-tribeca","name":"Apollo Bagels (Tribeca)","cat":"bagels","tip":"Sourdough-fermented, crackly bagels served warm. Expect a line.","addr":"121 Reade St","group":"Apollo Bagels","area":"Tribeca","lat":40.716084,"lon":-74.008976},{"id":"apollo-midtown","name":"Apollo Bagels (Midtown)","cat":"bagels","tip":"Sourdough-fermented, crackly bagels served warm. Expect a line.","addr":"224 W 35th St","group":"Apollo Bagels","area":"Midtown","lat":40.751958,"lon":-73.990845},{"id":"apollo-wb","name":"Apollo Bagels (Williamsburg)","cat":"bagels","tip":"Sourdough-fermented, crackly bagels served warm. Expect a line.","addr":"133 N 7th St","group":"Apollo Bagels","area":"Williamsburg","lat":40.719078,"lon":-73.959722},{"id":"popup-gv","name":"PopUp Bagels (Greenwich Village)","cat":"bagels","tip":"Hot, palm-sized bagels served whole: grip, rip and dip into the schmear.","addr":"177 Thompson St","group":"PopUp Bagels","area":"Greenwich Village","lat":40.727855,"lon":-74.000155},{"id":"popup-uws","name":"PopUp Bagels (Upper West Side)","cat":"bagels","tip":"Hot, palm-sized bagels served whole: grip, rip and dip into the schmear.","addr":"338 Columbus Ave","group":"PopUp Bagels","area":"Upper West Side","lat":40.77987,"lon":-73.976996},{"id":"popup-ues","name":"PopUp Bagels (Upper East Side)","cat":"bagels","tip":"Hot, palm-sized bagels served whole: grip, rip and dip into the schmear.","addr":"1457 3rd Ave","group":"PopUp Bagels","area":"Upper East Side","lat":40.776552,"lon":-73.955639},{"id":"popup-penn","name":"PopUp Bagels (Penn Plaza)","cat":"bagels","tip":"Hot, palm-sized bagels served whole: grip, rip and dip into the schmear.","addr":"7 Penn Plaza (7th Ave & W 31st)","group":"PopUp Bagels","area":"Midtown","lat":40.749192,"lon":-73.99194},{"id":"popup-usq","name":"PopUp Bagels (Union Square)","cat":"bagels","tip":"Hot, palm-sized bagels served whole: grip, rip and dip into the schmear.","addr":"20 E 16th St","group":"PopUp Bagels","area":"Union Square","lat":40.736966,"lon":-73.991786},{"id":"popup-ts","name":"PopUp Bagels (Times Square)","cat":"bagels","tip":"Hot, palm-sized bagels served whole: grip, rip and dip into the schmear.","addr":"1501 Broadway","group":"PopUp Bagels","area":"Midtown","lat":40.756919,"lon":-73.985988},{"id":"popup-tribeca","name":"PopUp Bagels (Tribeca)","cat":"bagels","tip":"Hot, palm-sized bagels served whole: grip, rip and dip into the schmear.","addr":"315 Greenwich St","group":"PopUp Bagels","area":"Tribeca","lat":40.717197,"lon":-74.010763},{"id":"leons-thompson","name":"Leon’s Bagels (SoHo)","cat":"bagels","tip":"Old-school hand-rolled bagels from a takeout window.","addr":"169 Thompson St","group":"Leon’s Bagels","area":"SoHo","lat":40.72682,"lon":-74.001018},{"id":"leons-mulberry","name":"Leon’s Bagels (Nolita)","cat":"bagels","tip":"Old-school hand-rolled bagels from a takeout window.","addr":"181 Mulberry St","group":"Leon’s Bagels","area":"Nolita","lat":40.720906,"lon":-73.996679},{"id":"leons-john","name":"Leon’s Bagels (FiDi)","cat":"bagels","tip":"Old-school hand-rolled bagels from a takeout window.","addr":"12 John St","group":"Leon’s Bagels","area":"FiDi","lat":40.709929,"lon":-74.008981},{"id":"russ-shop","name":"Russ & Daughters (The Shop)","cat":"bagels","tip":"The home of bagels and lox since 1914.","addr":"179 E Houston St","group":"Russ & Daughters","area":"Lower East Side","lat":40.722803,"lon":-73.988215},{"id":"russ-cafe","name":"Russ & Daughters (Cafe)","cat":"bagels","tip":"The home of bagels and lox since 1914.","addr":"127 Orchard St","group":"Russ & Daughters","note":"Sit-down café","area":"Lower East Side","lat":40.719539,"lon":-73.989506},{"id":"russ-hy","name":"Russ & Daughters (Hudson Yards)","cat":"bagels","tip":"The home of bagels and lox since 1914.","addr":"502 W 34th St","group":"Russ & Daughters","area":"Hudson Yards","lat":40.75375,"lon":-73.9988},{"id":"russ-bk","name":"Russ & Daughters (Brooklyn Navy Yard)","cat":"bagels","tip":"The home of bagels and lox since 1914.","addr":"141 Flushing Ave","group":"Russ & Daughters","area":"Brooklyn Navy Yard","lat":40.69765,"lon":-73.9763},{"id":"utopia-ws","name":"Utopia Bagels (Whitestone (original))","cat":"bagels","tip":"Hand-rolled, kettle-boiled and baked in a 1947 carousel oven.","addr":"19-09 Utopia Pkwy, Whitestone","group":"Utopia Bagels","area":"Whitestone","lat":40.7808,"lon":-73.7947},{"id":"utopia-mh","name":"Utopia Bagels (Murray Hill)","cat":"bagels","tip":"Hand-rolled, kettle-boiled and baked in a 1947 carousel oven.","addr":"120 E 34th St (at Lexington)","group":"Utopia Bagels","area":"Murray Hill","lat":40.746402,"lon":-73.979724},{"id":"utopia-me","name":"Utopia Bagels (Midtown East)","cat":"bagels","tip":"Hand-rolled, kettle-boiled and baked in a 1947 carousel oven.","addr":"875 3rd Ave","group":"Utopia Bagels","area":"Midtown East","lat":40.757388,"lon":-73.969621},{"id":"utopia-lic","name":"Utopia Bagels (Long Island City)","cat":"bagels","tip":"Hand-rolled, kettle-boiled and baked in a 1947 carousel oven.","addr":"26-11 Jackson Ave","group":"Utopia Bagels","area":"Long Island City","lat":40.747,"lon":-73.94215},{"id":"liberty-35","name":"Liberty Bagels (Midtown)","cat":"bagels","tip":"Classic NY bagels and the famous rainbow bagel. Opens 6am.","addr":"260 W 35th St","group":"Liberty Bagels","area":"Midtown","lat":40.752137,"lon":-73.991272},{"id":"liberty-7av","name":"Liberty Bagels (7th Ave)","cat":"bagels","tip":"Classic NY bagels and the famous rainbow bagel. Opens 6am.","addr":"7th Ave at W 35th St","group":"Liberty Bagels","area":"Midtown","lat":40.751783,"lon":-73.990046},{"id":"liberty-5av","name":"Liberty Bagels (5th Ave)","cat":"bagels","tip":"Classic NY bagels and the famous rainbow bagel. Opens 6am.","addr":"16 E 58th St","group":"Liberty Bagels","area":"Midtown","lat":40.763416,"lon":-73.972906},{"id":"liberty-fidi","name":"Liberty Bagels (FiDi)","cat":"bagels","tip":"Classic NY bagels and the famous rainbow bagel. Opens 6am.","addr":"32 Broadway","group":"Liberty Bagels","area":"FiDi","lat":40.706229,"lon":-74.012956},{"id":"bbcc-chelsea","name":"Brooklyn Bagel & Coffee Co. (Chelsea)","cat":"bagels","tip":"Big kettle-boiled bagels with loads of spreads (despite the name, none are in Brooklyn).","addr":"286 8th Ave","group":"Brooklyn Bagel & Coffee Co.","area":"Chelsea","lat":40.746267,"lon":-73.997781},{"id":"bbcc-gv","name":"Brooklyn Bagel & Coffee Co. (Greenwich Village)","cat":"bagels","tip":"Big kettle-boiled bagels with loads of spreads (despite the name, none are in Brooklyn).","addr":"63 E 8th St","group":"Brooklyn Bagel & Coffee Co.","area":"Greenwich Village","lat":40.730768,"lon":-73.992829},{"id":"bbcc-ditmars","name":"Brooklyn Bagel & Coffee Co. (Astoria, Ditmars)","cat":"bagels","tip":"Big kettle-boiled bagels with loads of spreads (despite the name, none are in Brooklyn).","addr":"35-09 Ditmars Blvd","group":"Brooklyn Bagel & Coffee Co.","area":"Astoria","lat":40.774786,"lon":-73.908796},{"id":"bbcc-bway","name":"Brooklyn Bagel & Coffee Co. (Astoria, Broadway)","cat":"bagels","tip":"Big kettle-boiled bagels with loads of spreads (despite the name, none are in Brooklyn).","addr":"35-05 Broadway","group":"Brooklyn Bagel & Coffee Co.","area":"Astoria","lat":40.760438,"lon":-73.922115},{"id":"bbcc-30av","name":"Brooklyn Bagel & Coffee Co. (Astoria, 30th Ave)","cat":"bagels","tip":"Big kettle-boiled bagels with loads of spreads (despite the name, none are in Brooklyn).","addr":"36-14 30th Ave","group":"Brooklyn Bagel & Coffee Co.","area":"Astoria","lat":40.764907,"lon":-73.917149},{"id":"essa-3av","name":"Ess-a-Bagel (Midtown East)","cat":"bagels","tip":"Huge, doughy NYC institution since 1976.","addr":"831 3rd Ave","group":"Ess-a-Bagel","area":"Midtown East","lat":40.756139,"lon":-73.970537},{"id":"essa-32","name":"Ess-a-Bagel (Koreatown)","cat":"bagels","tip":"Huge, doughy NYC institution since 1976.","addr":"108 W 32nd St","group":"Ess-a-Bagel","area":"Midtown","lat":40.748871,"lon":-73.989569},{"id":"essa-fidi","name":"Ess-a-Bagel (FiDi)","cat":"bagels","tip":"Huge, doughy NYC institution since 1976.","addr":"115 Broadway","group":"Ess-a-Bagel","area":"FiDi","lat":40.708695,"lon":-74.010929},{"id":"essa-dumbo","name":"Ess-a-Bagel (Time Out Market, DUMBO)","cat":"bagels","tip":"Huge, doughy NYC institution since 1976.","addr":"55 Water St, DUMBO","group":"Ess-a-Bagel","area":"DUMBO","lat":40.7033,"lon":-73.991},{"id":"f-tavern","name":"Tavern on the Green","cat":"festive","tip":"Start here: the restaurant’s trees glow with thousands of lights.","addr":"Central Park West at W 67th St","group":"Festive Manhattan walk","area":"Central Park & UES","lat":40.7721,"lon":-73.9777},{"id":"f-dante","name":"Dante Park","cat":"festive","tip":"Lincoln Center’s giant Christmas tree in the little triangle park.","addr":"Broadway at W 64th St","group":"Festive Manhattan walk","area":"Central Park & UES","lat":40.7716,"lon":-73.98185},{"id":"f-shops-cc","name":"The Shops at Columbus Circle: Holiday Under the Stars","cat":"festive","tip":"Huge starry light canopy that hangs in the atrium.","addr":"10 Columbus Circle","group":"Festive Manhattan walk","area":"Central Park & UES","lat":40.76835,"lon":-73.9827},{"id":"f-cc-market","name":"Columbus Circle Holiday Market","cat":"festive","tip":"Red-and-white market stalls at the park entrance.","addr":"Columbus Circle at Central Park","group":"Festive Manhattan walk","area":"Central Park & UES","lat":40.7679,"lon":-73.9811},{"id":"f-plaza","name":"The Shops at The Plaza","cat":"festive","tip":"The Plaza’s decorations and food hall, a classic Christmas stop.","addr":"768 5th Ave","group":"Festive Manhattan walk","area":"Central Park & UES","lat":40.76455,"lon":-73.97445},{"id":"f-wollman","name":"Wollman Rink","cat":"festive","tip":"Skating with the Midtown skyline behind you.","addr":"Central Park, near E 62nd St","group":"Festive Manhattan walk","area":"Central Park & UES","lat":40.7679,"lon":-73.97425},{"id":"f-rl","name":"Ralph Lauren flagship","cat":"festive","tip":"The Rhinelander Mansion, dressed up for Christmas. Polo heaven.","addr":"867 Madison Ave (at E 72nd St)","group":"Festive Manhattan walk","area":"Central Park & UES","lat":40.7718,"lon":-73.9673},{"id":"f-carlyle","name":"The Carlyle","cat":"festive","tip":"Old-New-York glamour; peek into Bemelmans Bar.","addr":"35 E 76th St (at Madison)","group":"Festive Manhattan walk","area":"Central Park & UES","lat":40.77435,"lon":-73.96375},{"id":"f-mark","name":"The Mark","cat":"festive","tip":"Chic hotel with a festive façade on Madison.","addr":"25 E 77th St (at Madison)","group":"Festive Manhattan walk","area":"Central Park & UES","lat":40.7752,"lon":-73.9632},{"id":"f-met","name":"The Met","cat":"festive","tip":"Finish at the Met. Its Christmas tree and Neapolitan crèche go up every December.","addr":"1000 5th Ave (at E 82nd St)","group":"Festive Manhattan walk","area":"Central Park & UES","lat":40.77945,"lon":-73.9632},{"id":"dyker","name":"Dyker Heights Christmas Lights","cat":"festive","tip":"The most over-the-top Christmas lights in NYC. Walk 83rd, 84th, 85th and 86th Streets between 11th & 13th Ave. Best after dark.","addr":"83rd–86th St, 11th–13th Ave, Brooklyn","group":"Dyker Heights lights","area":"Dyker Heights","lat":40.616558,"lon":-74.014909}];
+const ROUTES=[{"id":"festive","name":"Festive Manhattan walk","xmas":true,"color":"#c8102e","blurb":"Ten Christmas stops from Tavern on the Green to the Met, through Columbus Circle, the Plaza and Wollman Rink.","stops":["f-tavern","f-dante","f-shops-cc","f-cc-market","f-plaza","f-wollman","f-rl","f-carlyle","f-mark","f-met"],"when":"Best on Liv’s birthday morning, or any afternoon into dusk","line":[-7397770,4077210,30,-56,-179,24,-92,-125,-205,86,31,21,-31,-21,9,-291,-19,-7,-15,-15,-29,9,29,-9,15,15,16,7,26,1,17,-5,22,-12,12,-12,5,-16,-3,-13,21,-1,-21,1,-5,-7,772,-327,-81,-2,81,2,25,33,23,24,51,125,-43,119,-117,32,117,-32,22,143,68,-18,236,-18,229,313,23,2,-23,-2,192,263,160,-68,46,64,-20,-2,20,2,46,63,-11,20,11,-20,-160,68,239,327,-90,50],"legs":[612,425,191,841,532,942,606,121,687],"km":5.0},{"id":"dyker","name":"Dyker Heights lights","xmas":true,"color":"#0a7d3b","blurb":"Zig-zag up and down 83rd, 84th, 85th and 86th Streets between 11th and 13th Avenues: every block of the lights.","stops":[],"when":"After dark. Add a blackout cake from Little Cupcake in Bay Ridge","line":[-7401653,4061845,440,-266,-58,-56,-440,266,-58,-56,440,-266,-64,-61,-439,266],"legs":[475,79,475,79,475,86,474],"km":2.1,"ends":[[40.618447,-74.016529],[40.616722,-74.018316]]},{"id":"village","name":"West Village pizza & jazz night","color":"#5b3fd6","blurb":"Slice at L’industrie, then hop between four jazz rooms that are all within a few minutes’ walk.","stops":["lindustrie-wv","arthurs","vanguard","smalls","mezzrow"],"when":"Evening: Vanguard sets need booking, Smalls goes late","line":[-7400507,4073327,79,12,30,-47,95,30,-43,-14,43,14,23,51,41,61,102,176,-102,-176,-58,-9,98,15],"legs":[252,390,279,99],"km":1.0},{"id":"chinatown","name":"Chinatown → SoHo sweet & savoury","color":"#e07a00","blurb":"Pancakes, $5 dumplings, a bagel, the viral latte, blackout cake and hot chocolate, in walking order.","stops":["golden-diner","jin-mei","leons-mulberry","paradiso","lcb-soho","ool"],"when":"Late morning to afternoon","line":[-7399373,4071236,25,2,-36,70,-341,-29,13,1,-18,67,-9,49,-25,12,-24,22,-24,12,0,16,8,24,-83,18,210,342,26,54,48,122,-81,33,26,66,-10,-26,10,26,161,-54,82,209,-363,152,-81,39,-102,-121,-267,130],"legs":[394,1152,332,311,852],"km":3.0},{"id":"cakes","name":"East Village cake crawl","color":"#8a4b2a","blurb":"Lox, then cake after cake: From Lucie, Hani’s, Claud and Strip House’s 24 layers.","stops":["russ-shop","from-lucie","hanis","claud","strip-dt"],"when":"Afternoon into dinner (Claud & Strip House are restaurants: book)","line":[-7398822,4072280,-205,63,28,50,-28,-50,-75,22,-2,38,22,25,-151,63,104,285,50,59,174,237,-241,102,35,147,-294,124],"legs":[311,869,332,722],"km":2.2},{"id":"seaport","name":"Seaport → Brooklyn Bridge → DUMBO","color":"#0069b4","blurb":"Cafe Patoro and Carne Mare’s cake by the Seaport, across the Brooklyn Bridge to Time Out Market, then soup dumplings.","stops":["patoro","carne-mare","fornino-to","din"],"when":"Daytime for the bridge views","line":[-7400225,4070747,50,25,41,-44,122,62,-5,47,63,-8,-48,-46,-103,-51,-196,-114,116,-43,-116,43,196,114,103,51,48,46,-63,8,-61,55,-84,64,-15,-17,-73,-54,-96,-67,-51,55,17,-3,-17,3,51,-55,96,67,73,54,15,17,84,-64,61,-55,63,-8,47,-35,93,-88,336,-281,-132,135,145,-146,156,-81,242,-9,-61,21,61,-21,109,-4,-15,-247,-37,-3,-83,7,-10,-92,-28,-65,-10,-57,0,-85,5,-77,6,-43,-112,-230,-28,7],"legs":[927,2983,1294],"km":5.2},{"id":"tram","name":"Tram views & Tomi Jazz","color":"#2a7f8f","blurb":"Ride the Roosevelt Island Tramway there and back for skyline views, then walk to Tomi Jazz.","stops":["tram-m","tomi"],"when":"Golden hour on the tram, then jazz (walk-ins only)","tramline":[-7396446,4076126,1041,-391],"line":[-7396446,4076126,58,-3,-327,-446,-123,51],"legs":[929],"km":0.9}];
+const CATS={
+  festive:{label:'Christmas',c:'#c8102e'},bagels:{label:'Bagels',c:'#c9821a'},dumplings:{label:'Dumplings',c:'#9c3f8f'},
+  pizza:{label:'Pizza',c:'#e23d28'},cake:{label:'Cake & bakeries',c:'#7a4a2a'},coffee:{label:'Coffee & cocoa',c:'#2f7d6b'},
+  breakfast:{label:'Breakfast',c:'#d9a000'},jazz:{label:'Jazz',c:'#3f51b5'},views:{label:'Views',c:'#0b7fab'},
+  shops:{label:'Shops',c:'#d6457f'},booked:{label:'Booked',c:'#6b2fa0'},hotel:{label:'Hotel',c:'#1b1e24'},added:{label:'Added',c:'#ff7a00'}};
+const ICON={
+  bagels:'<circle cx="12" cy="12" r="6.5" fill="none" stroke="#fff" stroke-width="3.4"/>',
+  dumplings:'<path d="M3 15c0-5 4-8 9-8s9 3 9 8z" fill="#fff"/><path d="M8 8.6l1 3M12 7v3.6M16 8.6l-1 3" stroke="var(--c)" stroke-width="1.4"/>',
+  pizza:'<path d="M4 6c5-2.5 11-2.5 16 0l-8 15z" fill="#fff"/><circle cx="10" cy="9" r="1.5" fill="var(--c)"/><circle cx="14" cy="12" r="1.5" fill="var(--c)"/>',
+  cake:'<path d="M4 20v-7h16v7zM4 13c2-2 4 2 8 0s6-2 8 0" fill="#fff"/><path d="M12 9V5" stroke="#fff" stroke-width="2"/>',
+  coffee:'<path d="M4 8h12v6a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5zM16 10h2a2 2 0 0 1 0 4h-2" fill="#fff" stroke="#fff" stroke-width="1.4"/>',
+  breakfast:'<ellipse cx="12" cy="17" rx="8" ry="2.6" fill="#fff"/><ellipse cx="12" cy="12.5" rx="7" ry="2.4" fill="#fff"/><ellipse cx="12" cy="8.2" rx="6" ry="2.2" fill="#fff"/>',
+  jazz:'<path d="M9 17V6l10-2v11" fill="none" stroke="#fff" stroke-width="2.2"/><circle cx="7" cy="17" r="2.6" fill="#fff"/><circle cx="17" cy="15" r="2.6" fill="#fff"/>',
+  festive:'<path d="M12 3l5 7h-3l4 6h-4l3 4H7l3-4H6l4-6H7z" fill="#fff"/>',
+  views:'<path d="M3 5l18-2" stroke="#fff" stroke-width="1.8"/><path d="M12 4v4" stroke="#fff" stroke-width="1.8"/><rect x="6" y="8" width="12" height="11" rx="2.5" fill="#fff"/><rect x="8" y="10" width="8" height="4" rx="1" fill="var(--c)"/>',
+  shops:'<path d="M5 8h14l-1 12H6z" fill="#fff"/><path d="M9 9V7a3 3 0 0 1 6 0v2" fill="none" stroke="#fff" stroke-width="1.8"/>',
+  booked:'<path d="M3 8a2 2 0 0 0 0 4v4h18v-4a2 2 0 0 1 0-4V4H3z" fill="#fff" transform="translate(0 2)"/>',
+  hotel:'<path d="M3 18v-8h2v4h14v-1.5A2.5 2.5 0 0 0 16.5 10H10v4H5" fill="#fff"/><circle cx="7.5" cy="11.5" r="1.7" fill="#fff"/><path d="M3 18h18" stroke="#fff" stroke-width="2"/>',
+  added:'<path d="M12 6v12M6 12h12" stroke="#fff" stroke-width="3" stroke-linecap="round"/>'};
+const svg=(cat,s=16)=>`<svg width="${s}" height="${s}" viewBox="0 0 24 24">${ICON[cat]||ICON.added}</svg>`;
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const $=s=>document.querySelector(s);
+const HOTEL=PLACES.find(p=>p.id==='grayson');
+const byId=Object.fromEntries(PLACES.map(p=>[p.id,p]));
+const DAYS=[
+  {d:'Sat 12 Dec',items:[['1:45pm','Land at JFK and check in at the Grayson',{place:'grayson'}],['Evening','West Village pizza & jazz night: slices at L’industrie fit your no-sit-down Saturday',{route:'village'}],['6–9pm','Or Polly’s speakeasy, which has live jazz most Saturdays',{place:'pollys'}],['','Raines Law Room and Comedy Cellar aren’t pinned yet. Tap + to add them',{}]]},
+  {d:'Sun 13 Dec',items:[['12pm','Paros brunch (booked)',{}],['Afternoon','Chinatown → SoHo sweet & savoury',{route:'chinatown'}],['','…or the East Village cake crawl',{route:'cakes'}],['After dark','Dyker Heights lights, then blackout cake from Little Cupcake in Bay Ridge',{route:'dyker'}]]},
+  {d:'Mon 14 Dec: Liv’s 30th',items:[['Morning','Festive Manhattan walk, Tavern on the Green → the Met (Palm Court breakfast still pending)',{route:'festive'}],['5pm','Maison Pickle (booked): ask about the 24-layer cake',{place:'maison-pickle'}],['7pm','Rockettes at Radio City (booked)',{place:'radio-city'}],['9pm','Cathédrale (booked backup)',{place:'cathedrale'}],['Late','Nightcap at Tomi Jazz (walk-ins only)',{place:'tomi'}]]},
+  {d:'Tue 15 Dec',items:[['6–7am','Bagels for the road: Liberty Bagels Midtown opens at 6am, about 10 minutes’ walk from the hotel',{place:'liberty-35'}],['7am','Leave the Grayson for the ~1pm flight',{place:'grayson'}]]}];
+
+/* ---------- geometry helpers ---------- */
+const dec=(a,Q)=>{const o=new Float64Array(a.length);let x=0,y=0;for(let i=0;i<a.length;i+=2){x+=a[i];y+=a[i+1];o[i]=y/Q;o[i+1]=x/Q}return o}; // -> [lat,lon,...]
+const R=6371000,rad=Math.PI/180;
+const dist=(a,b,c,d)=>{const h=Math.sin((c-a)*rad/2)**2+Math.cos(a*rad)*Math.cos(c*rad)*Math.sin((d-b)*rad/2)**2;return 2*R*Math.asin(Math.sqrt(h))};
+const walk=m=>{const w=m*1.25;return w<950?`${Math.round(w/10)*10} m`:`${(w/1000).toFixed(1)} km`};
+const mins=m=>Math.max(1,Math.round(m/80));
+const fmtLeg=m=>`${m<1000?Math.round(m/10)*10+' m':(m/1000).toFixed(1)+' km'} · ${mins(m)} min walk`;
+const dirs=p=>`https://maps.apple.com/?daddr=${p.lat},${p.lon}&dirflg=w`;
+const gdirs=p=>`https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lon}&travelmode=walking`;
+const toast=(t,ms=2600)=>{const e=$('#toast');e.textContent=t;e.style.display='block';clearTimeout(toast.t);toast.t=setTimeout(()=>e.style.display='none',ms)};
+
+/* ---------- theme palette for the drawn map ---------- */
+const dark=()=>{const t=document.documentElement.dataset.theme;return t?t==='dark':matchMedia('(prefers-color-scheme: dark)').matches};
+let PAL;
+const setPal=()=>{PAL=dark()?{water:'#16263a',land:'#232833',park:'#1f3a2a',loc:'#3a4150',locE:'#2a303b',maj:'#59606e',majE:'#2a303b',hw:'#6b5a3a',path:'#4c6b55',lbl:'#d5dbe5',halo:'#232833',wlbl:'#7fa7d1'}
+  :{water:'#aad3ea',land:'#f3f0ea',park:'#c9e6bf',loc:'#ffffff',locE:'#dcd6cc',maj:'#ffffff',majE:'#c9c1b3',hw:'#f6cf75',path:'#7fae7a',lbl:'#3d4350',halo:'#ffffff',wlbl:'#3f7aa8'};
+  $('#map').style.background=PAL.water};
+setPal();
+
+/* ---------- map ---------- */
+const map=L.map('map',{zoomControl:false,attributionControl:true,minZoom:11,maxZoom:19,zoomSnap:.5,
+  maxBounds:[[40.55,-74.1],[40.86,-73.72]],maxBoundsViscosity:.8,preferCanvas:false,tap:true}).setView([HOTEL.lat-.006,HOTEL.lon+.002],14);
+L.control.zoom({position:'topright'}).addTo(map);
+map.attributionControl.setPrefix(false).addAttribution('Streets: US Census TIGER/Line (public domain) · Boroughs: NYC Open Data');
+const setZ=()=>{const z=map.getZoom(),c=map.getContainer().classList;c.toggle('zlo',z<13);c.toggle('z15',z>=15);c.toggle('z16',z>=16.5)};
+map.on('zoomend',setZ);setZ();
+
+/* ---------- basemap: streets drawn into canvas tiles ---------- */
+let BM=null;
+const merc=(lat,lon)=>[(lon+180)/360,(1-Math.log(Math.tan(lat*rad)+1/Math.cos(lat*rad))/Math.PI)/2];
+function prep(d){
+  const Q=d.Q,mk=arr=>arr.map(a=>{const ll=dec(a,Q),m=new Float64Array(ll.length);let x0=9,y0=9,x1=-9,y1=-9;for(let i=0;i<ll.length;i+=2){const [x,y]=merc(ll[i],ll[i+1]);m[i]=x;m[i+1]=y;if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y}return{m,b:[x0,y0,x1,y1]}});
+  const B={lines:{},land:d.land.map(r=>mk(r)),parks:d.parks.map(p=>({n:p[0],...mk([p[1]])[0]})),labels:d.labels,water:d.water,boros:d.boros};
+  for(const k in d.lines)B.lines[k]=mk(d.lines[k]);
+  B.landB=B.land.map(rs=>rs[0].b);return B}
+const hit=(b,t)=>!(b[2]<t[0]||b[0]>t[2]||b[3]<t[1]||b[1]>t[3]);
+const Base=L.GridLayer.extend({createTile(c){
+  const t=document.createElement('canvas'),dpr=Math.min(devicePixelRatio||1,2),S=256;t.width=t.height=S*dpr;
+  if(!BM)return t;
+  const g=t.getContext('2d'),z=c.z,sc=S*2**z,ox=c.x*S,oy=c.y*S,tb=[ox/sc,oy/sc,(ox+S)/sc,(oy+S)/sc],pad=8/sc;
+  const tbp=[tb[0]-pad,tb[1]-pad,tb[2]+pad,tb[3]+pad];
+  g.scale(dpr,dpr);g.fillStyle=PAL.water;g.fillRect(0,0,S,S);
+  const trace=m=>{g.moveTo(m[0]*sc-ox,m[1]*sc-oy);for(let i=2;i<m.length;i+=2)g.lineTo(m[i]*sc-ox,m[i+1]*sc-oy)};
+  g.fillStyle=PAL.land;
+  BM.land.forEach((rs,i)=>{if(!hit(BM.landB[i],tbp))return;g.beginPath();rs.forEach(r=>{trace(r.m);g.closePath()});g.fill('evenodd')});
+  g.fillStyle=PAL.park;BM.parks.forEach(p=>{if(hit(p.b,tbp)){g.beginPath();trace(p.m);g.closePath();g.fill()}});
+  g.lineCap='round';g.lineJoin='round';
+  const stroke=(arr,w,col)=>{g.strokeStyle=col;g.lineWidth=w;g.beginPath();for(const l of arr)if(hit(l.b,tbp))trace(l.m);g.stroke()};
+  const k=Math.max(0,z-12);
+  if(z>=14.5){g.setLineDash([3,3]);stroke(BM.lines.p,1.2,PAL.path);g.setLineDash([])}
+  if(z>=13){const w=.35+k*k*.42;if(z>=15)stroke(BM.lines.l,w+1.6,PAL.locE);stroke(BM.lines.l,w,PAL.loc)}
+  const wm=1+k*k*.55;stroke(BM.lines.m,wm+1.8,PAL.majE);stroke(BM.lines.m,wm,PAL.maj);
+  stroke(BM.lines.h,1+k*.8,PAL.hw);
+  return t}});
+const base=new Base({tileSize:256,updateWhenZooming:false,keepBuffer:3}).addTo(map);
+
+/* street + water labels on one canvas, redrawn after each move */
+map.createPane('labels').style.zIndex=430;map.getPane('labels').style.pointerEvents='none';
+const lc=document.createElement('canvas');map.getPane('labels').appendChild(lc);
+function drawLabels(){
+  if(!BM)return;const s=map.getSize(),dpr=Math.min(devicePixelRatio||1,2),z=map.getZoom();
+  lc.width=s.x*dpr;lc.height=s.y*dpr;lc.style.width=s.x+'px';lc.style.height=s.y+'px';
+  L.DomUtil.setPosition(lc,map.containerPointToLayerPoint([0,0]));
+  const g=lc.getContext('2d');g.scale(dpr,dpr);g.lineJoin='round';const used=[];
+  const free=r=>!used.some(u=>r[0]<u[2]&&r[2]>u[0]&&r[1]<u[3]&&r[3]>u[1]);
+  const put=(lat,lon,txt,ang,font,col,halo)=>{const p=map.latLngToContainerPoint([lat,lon]);if(p.x<-40||p.y<-20||p.x>s.x+40||p.y>s.y+20)return;
+    g.font=font;const w=g.measureText(txt).width,a=ang*rad,cw=Math.abs(Math.cos(a))*w/2+7,ch=Math.abs(Math.sin(a))*w/2+7;
+    const r=[p.x-cw,p.y-ch,p.x+cw,p.y+ch];if(!free(r))return;used.push(r);
+    g.save();g.translate(p.x,p.y);g.rotate(a);g.textAlign='center';g.textBaseline='middle';g.strokeStyle=halo;g.lineWidth=3.5;g.strokeText(txt,0,0);g.fillStyle=col;g.fillText(txt,0,0);g.restore()};
+  BM.boros.forEach(b=>{if(z<=14.5)put(b[1],b[2],b[0],0,`800 ${z<13?13:15}px Figtree,sans-serif`,PAL.lbl,PAL.halo)});
+  BM.water.forEach(w=>put(w[1],w[2],w[0],0,'italic 600 13px Figtree,sans-serif',PAL.wlbl,PAL.water));
+  if(z>=14)BM.labels.forEach(l=>{if(l[4])put(l[0],l[1],l[2],l[3],'700 12px Figtree,sans-serif',PAL.lbl,PAL.halo)});
+  if(z>=15.5)BM.labels.forEach(l=>{if(!l[4])put(l[0],l[1],l[2],l[3],'500 11px Figtree,sans-serif',PAL.lbl,PAL.halo)});
+  if(z>=15)BM.parks.forEach(p=>{const m=p.m;let x=0,y=0,n=m.length/2-1;for(let i=0;i<n*2;i+=2){x+=m[i];y+=m[i+1]}x/=n;y/=n;
+    const lat=Math.atan(Math.sinh(Math.PI*(1-2*y)))/rad,lon=x*360-180;put(lat,lon,p.n,0,'italic 700 12px Figtree,sans-serif',dark()?'#8fd19e':'#2f6b2a',PAL.halo)})}
+map.on('moveend zoomend resize',drawLabels);
+map.on('zoomstart',()=>lc.style.opacity=0);map.on('zoomend',()=>lc.style.opacity=1);
+
+(async()=>{
+  try{const r=await fetch('basemap.json');const d=await r.json();BM=prep(d);base.redraw();drawLabels();$('#loading').remove()}
+  catch(e){$('#loading').textContent='Couldn’t load the street map, but the pins and routes still work';setTimeout(()=>$('#loading')?.remove(),5000)}
+})();
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change',()=>{setPal();base.redraw();drawLabels()});
+new MutationObserver(()=>{setPal();base.redraw();drawLabels()}).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
+
+/* ---------- state ---------- */
+let filter='all',query='',active=null,selId=null,tab='routes',view=null;
+let added=[],visited=new Set(),db=null,dbReady=false,me=null;
+const LS={get(k,d){try{const v=JSON.parse(localStorage.getItem(k));return v??d}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v));return true}catch(e){return false}}};
+const canSave=()=>STANDALONE||!!db;
+const mkAdded=(id,v)=>{const lat=+v.lat,lon=+v.lon;if(!isFinite(lat)||!isFinite(lon))return null;
+  return{id:'u-'+id,_added:true,name:String(v.name||'Untitled').slice(0,80),tip:String(v.tip||'').slice(0,300),cat:CATS[v.cat]&&v.cat!=='hotel'?v.cat:'added',lat,lon,addr:String(v.addr||'Added on the map').slice(0,140),area:String(v.area||'').slice(0,40),by:String(v.by||'').slice(0,30)}};
+const loadLocal=()=>{added=LS.get('nyc-added',[]).map(v=>mkAdded(String(v.id).replace(/[^\w-]/g,''),v)).filter(Boolean);visited=new Set(LS.get('nyc-visited',[]))};
+if(STANDALONE)loadLocal();
+const all=()=>PLACES.concat(added);
+const findP=id=>byId[id]||added.find(a=>a.id===id);
+const inR=id=>active&&(active.stops.includes(id)||(active.id==='dyker'&&(id==='dyker'||id==='lcb-bayridge')));
+const routesOf=id=>ROUTES.filter(r=>r.stops.includes(id)||(r.id==='dyker'&&id==='dyker'));
+const matches=p=>{if(filter!=='all'){if(filter==='views')return p.cat==='views'||p.cat==='shops';if(filter==='booked')return p.cat==='booked'||!!p.note?.startsWith('Booked');if(filter==='added')return p.cat==='added'||p._added;if(p.cat!==filter)return false}
+  if(!query)return true;const q=query.toLowerCase();return [p.name,p.area,p.tip,p.addr,p.group,CATS[p.cat]?.label].some(s=>s&&s.toLowerCase().includes(q))};
+
+/* ---------- chips ---------- */
+const CHIPS=[['all','Everything','#888'],['festive','Christmas',CATS.festive.c],['bagels','Bagels',CATS.bagels.c],['dumplings','Dumplings',CATS.dumplings.c],['pizza','Pizza',CATS.pizza.c],['cake','Cake',CATS.cake.c],['coffee','Coffee & cocoa',CATS.coffee.c],['breakfast','Breakfast',CATS.breakfast.c],['jazz','Jazz',CATS.jazz.c],['views','Views & shops',CATS.views.c],['booked','Bookings',CATS.booked.c],['added','Added',CATS.added.c]];
+$('#chips').innerHTML=CHIPS.map(([k,l,c])=>`<button class="chip" data-f="${k}" aria-pressed="${k==='all'}" style="--c:${c}"><i></i>${l}</button>`).join('');
+$('#chips').onclick=e=>{const b=e.target.closest('.chip');if(!b)return;filter=b.dataset.f;document.querySelectorAll('.chip').forEach(c=>c.setAttribute('aria-pressed',c===b));
+  refreshPins();if(filter!=='all'){const ps=all().filter(matches);if(ps.length)map.fitBounds(L.latLngBounds(ps.map(p=>[p.lat,p.lon])),{padding:[60,60],maxZoom:15,paddingBottomRight:[0,sheetH()]})}
+  if(tab!=='places')setTab('places');else{openSheet();render()}};
+$('#q').oninput=e=>{query=e.target.value.trim();$('#qx').hidden=!query;refreshPins();if(tab!=='places')setTab('places');else render()};
+$('#qx').onclick=()=>{$('#q').value='';query='';$('#qx').hidden=true;refreshPins();render()};
+
+/* ---------- markers ---------- */
+const markers={};
+const KEY=new Set(['grayson','maison-pickle','radio-city','dyker','tram-m','macys','jin-mei','din','golden-diner','richaud','ool','paradiso','hanis','claud','carne-mare','patoro','from-lucie','vanguard','smalls','mezzrow','arthurs','django','pollys','tomi','bayeux','ornithology','lindustrie-wv','cathedrale']);
+function mkIcon(p){const c=CATS[p.cat]?.c||CATS.added.c,small=p.cat==='bagels'&&!KEY.has(p.id);
+  const cls=['mk',KEY.has(p.id)||p.cat==='festive'?'key':'',visited.has(p.id)?'been':'',selId===p.id?'sel':''];
+  let num='';if(active){const i=active.stops.indexOf(p.id);if(i>=0){cls.push('num');num=i+1}else if(!inR(p.id))cls.push('dim')}
+  return L.divIcon({className:'',iconSize:[30,30],iconAnchor:small?[3,24]:[4,30],
+    html:`<div class="${cls.join(' ')}" style="--c:${c}"><div class="pin${small?' sm':''}">${svg(p.cat==='added'?'added':p.cat)}</div><span class="badge">${num}</span><span class="ok"></span><span class="lb">${esc(p.name.length>26?p.name.slice(0,24)+'…':p.name)}</span></div>`})}
+function refreshPins(){
+  const ids=new Set();
+  for(const p of all()){ids.add(p.id);const show=matches(p)||inR(p.id);
+    let m=markers[p.id];
+    if(!show){if(m)map.removeLayer(m);continue}
+    if(!m){m=markers[p.id]=L.marker([p.lat,p.lon],{icon:mkIcon(p),keyboard:true,title:p.name,riseOnHover:true});m.on('click',()=>openPlace(p.id))}
+    else{m.setLatLng([p.lat,p.lon]);m.setIcon(mkIcon(p))}
+    m.setZIndexOffset(p.id===selId?1000:p.cat==='bagels'?-100:0);if(!map.hasLayer(m))m.addTo(map)}
+  for(const id in markers)if(!ids.has(id)){map.removeLayer(markers[id]);delete markers[id]}}
+
+/* ---------- routes on the map ---------- */
+map.createPane('routes').style.zIndex=420;
+const rLayers={};
+function drawRoutes(){
+  for(const r of ROUTES){rLayers[r.id]?.forEach(l=>map.removeLayer(l));
+    const show=r.xmas||active?.id===r.id;if(!show){rLayers[r.id]=[];continue}
+    const ll=[],d=dec(r.line,1e5);for(let i=0;i<d.length;i+=2)ll.push([d[i],d[i+1]]);
+    const on=active?.id===r.id,fade=active&&!on;
+    const ls=[L.polyline(ll,{pane:'routes',color:'#fff',weight:on?11:8,opacity:fade?.4:.95,interactive:false}),
+      L.polyline(ll,{pane:'routes',color:r.color,weight:on?6.5:4.5,opacity:fade?.45:1,dashArray:r.xmas&&!on?'10 8':null,lineCap:'round'})];
+    ls[1].on('click',()=>openRoute(r.id));
+    if(r.tramline){const t=dec(r.tramline,1e5);ls.push(L.polyline([[t[0],t[1]],[t[2],t[3]]],{pane:'routes',color:r.color,weight:3,dashArray:'2 7',opacity:.9}))}
+    const s=r.ends?r.ends[0]:[findP(r.stops[0]).lat,findP(r.stops[0]).lon];
+    const st=L.marker(s,{zIndexOffset:2000,icon:L.divIcon({className:'',iconSize:[0,0],html:`<div class="start${r.ends?' np':''}" style="--c:${r.color};position:absolute">▶ ${r.xmas?'Start: ':''}${esc(r.name)}</div>`})});
+    st.on('click',()=>openRoute(r.id));ls.push(st);
+    if(r.ends&&on){ls.push(L.marker(r.ends[1],{icon:L.divIcon({className:'',iconSize:[0,0],html:`<div class="start np" style="--c:${r.color};position:absolute">■ Finish</div>`})}))}
+    ls.forEach(l=>l.addTo(map));rLayers[r.id]=ls}}
+
+/* ---------- bottom sheet ---------- */
+const sheet=$('#sheet'),H={mini:76,half:Math.round(innerHeight*.52),full:innerHeight};
+let sh='mini';
+const sheetH=()=>sheet.getBoundingClientRect().height;
+const setSheet=s=>{sh=s;sheet.style.setProperty('--h',s==='mini'?'calc(76px + env(safe-area-inset-bottom))':(H[s]||s)+'px');sheet.classList.toggle('mini',s==='mini');setTimeout(placeFabs,260)};
+const openSheet=()=>{if(sh==='mini')setSheet('half')};
+const placeFabs=()=>{const w=innerWidth>=900;$('#fabs').style.bottom=(w?24:Math.min(sheetH(),innerHeight*.6)+14)+'px'};
+setSheet('mini');addEventListener('resize',()=>{H.half=Math.round(innerHeight*.52);H.full=innerHeight;placeFabs()});
+{let y0=0,h0=0,drag=false;const g=$('#grab');
+  g.addEventListener('pointerdown',e=>{drag=true;y0=e.clientY;h0=sheetH();sheet.classList.add('drag');g.setPointerCapture(e.pointerId)});
+  g.addEventListener('pointermove',e=>{if(drag)sheet.style.setProperty('--h',Math.max(120,h0+y0-e.clientY)+'px')});
+  g.addEventListener('pointerup',e=>{if(!drag)return;drag=false;sheet.classList.remove('drag');const h=sheetH(),moved=Math.abs(e.clientY-y0)>6;
+    if(!moved){setSheet(sh==='mini'?'half':sh==='half'?'full':'mini');return}
+    const opts=['mini','half','full'].map(k=>[k,Math.abs(H[k]-h)]).sort((a,b)=>a[1]-b[1]);setSheet(opts[0][0])});
+  g.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();setSheet(sh==='mini'?'half':sh==='half'?'full':'mini')}})}
+document.querySelector('.tabs').onclick=e=>{const b=e.target.closest('.tab');if(!b)return;if(b.dataset.tab===tab&&sh!=='mini'&&!view){setSheet('mini');return}setTab(b.dataset.tab)};
+function setTab(t){tab=t;view=null;document.querySelectorAll('.tab').forEach(b=>b.setAttribute('aria-selected',b.dataset.tab===t));openSheet();render()}
+
+const rowHTML=(p,from)=>{const c=CATS[p.cat]?.c||CATS.added.c,d=from?walk(dist(from.lat,from.lon,p.lat,p.lon)):'';
+  return `<button class="row" data-p="${esc(p.id)}" style="--c:${c}"><span class="ic">${svg(p.cat==='added'?'added':p.cat,18)}</span><span class="t"><b>${esc(p.name)}${visited.has(p.id)?' <span class="tick" aria-label="been">✓</span>':''}</b><small>${esc(p.area||CATS[p.cat]?.label||'')} · ${esc(p.tip||'')}</small></span><span class="d">${d}</span></button>`};
+function render(){
+  const b=$('#body');
+  if(view?.type==='place')return renderPlace(view.id);
+  if(view?.type==='route')return renderRoute(view.id);
+  if(tab==='routes'){
+    b.innerHTML=`<p class="note">Tap a route to draw it street by street. The two Christmas walks always show as dashed lines.</p>`+ROUTES.map(r=>`<button class="rcard" data-r="${r.id}" style="--c:${r.color}"><span class="bar"></span><span><b>${r.xmas?'<span class="tag">Christmas</span>':''}${esc(r.name)}</b><small>${esc(r.blurb)}</small><small>${r.stops.length?r.stops.length+' stops · ':''}${mins(r.km*1000)} min walking</small></span><span class="km">${r.km} km</span></button>`).join('')}
+  else if(tab==='places'){
+    const from=selId?findP(selId):me?{name:'you',lat:me.lat,lon:me.lon}:HOTEL;const ps=all().filter(matches).sort((x,y)=>dist(from.lat,from.lon,x.lat,x.lon)-dist(from.lat,from.lon,y.lat,y.lon));
+    b.innerHTML=`<p class="note">${ps.length} place${ps.length===1?'':'s'}${filter!=='all'?' in '+esc(CHIPS.find(c=>c[0]===filter)[1]):''}${query?' matching “'+esc(query)+'”':''}, nearest to ${from.name==='you'?'you':esc(from.name)} first. Walking distances are estimates.</p>`+(ps.map(p=>rowHTML(p,from)).join('')||'<p class="note">Nothing matches. Try another word or filter.</p>')}
+  else{
+    b.innerHTML=`<p class="note">A suggested plan built around your bookings. Tap a link to see it on the map.</p>`+DAYS.map(d=>`<div class="day"><h3>${esc(d.d)}</h3>${d.items.map(([t,x,l])=>`<div class="it"><span class="tm">${esc(t)}</span><span>${l.route?`<button data-r="${l.route}">${esc(x)}</button>`:l.place?`<button data-p="${l.place}">${esc(x)}</button>`:esc(x)}</span></div>`).join('')}</div>`).join('')}
+}
+$('#body').onclick=e=>{const p=e.target.closest('[data-p]'),r=e.target.closest('[data-r]'),a=e.target.closest('[data-a]');
+  if(a)return actions[a.dataset.a]?.(a.dataset.v);if(r)return openRoute(r.dataset.r);if(p)return openPlace(p.dataset.p)};
+
+/* ---------- place view ---------- */
+function openPlace(id){const p=findP(id);if(!p)return;selId=id;view={type:'place',id};refreshPins();
+  openSheet();
+  setTimeout(()=>{const h=sheetH(),z=Math.max(map.getZoom(),15),pt=map.project([p.lat,p.lon],z).add([0,Math.min(h/2,innerHeight*.3)-40]);map.setView(map.unproject(pt,z),z,{animate:true})},40);
+  render()}
+function renderPlace(id){const p=findP(id);if(!p){view=null;return render()}
+  const c=CATS[p.cat]?.c||CATS.added.c,rs=routesOf(p.id),near=all().filter(q=>q.id!==p.id&&q.cat!=='hotel').map(q=>[q,dist(p.lat,p.lon,q.lat,q.lon)]).sort((a,b)=>a[1]-b[1]);
+  const pick=[],seen=new Set();for(const [q] of near){if(seen.has(q.cat))continue;seen.add(q.cat);pick.push(q);if(pick.length>=5)break}
+  const been=visited.has(p.id);
+  $('#body').innerHTML=`<div class="det" style="--c:${c}"><button class="back" data-a="back">← Back</button>
+  <div><span class="tag">${esc(CATS[p.cat]?.label||'Place')}</span>${p.group&&p.cat==='bagels'?`<span class="tag" style="--c:#888">${esc(p.group)}</span>`:''}</div>
+  <h2>${esc(p.name)}</h2>${p.note?`<div class="flag">${esc(p.note)}</div>`:''}
+  <p>${esc(p.tip||'')}</p><div class="addr">${esc(p.addr||'')}${p.area?' · '+esc(p.area):''}${p.by?' · added by '+esc(p.by):''}</div>
+  <div class="note" style="margin-top:6px">${me?walk(dist(me.lat,me.lon,p.lat,p.lon))+' from you · ':''}${p.id!=='grayson'?walk(dist(HOTEL.lat,HOTEL.lon,p.lat,p.lon))+' from the Grayson':''}</div>
+  <div class="acts"><a class="btn pri" href="${dirs(p)}" target="_blank" rel="noopener">Walk there (Apple Maps)</a><a class="btn" href="${gdirs(p)}" target="_blank" rel="noopener">Google Maps</a>
+  <button class="btn ${been?'on':''}" data-a="been" data-v="${esc(p.id)}" ${canSave()?'':'title="Needs signal"'}>${been?'✓ Been here':'Mark as been'}</button>
+  ${p._added?`<button class="btn danger" data-a="del" data-v="${esc(p.id)}">Remove</button>`:''}</div>
+  ${rs.length?`<div class="hd">On a route</div>${rs.map(r=>`<button class="rcard" data-r="${r.id}" style="--c:${r.color}"><span class="bar"></span><span><b>${esc(r.name)}</b><small>${r.km} km · ${r.stops.length?'stop '+(r.stops.indexOf(p.id)+1)+' of '+r.stops.length:'walking loop'}</small></span></button>`).join('')}`:''}
+  <div class="hd">Nearby, one of each kind</div>${pick.map(q=>rowHTML(q,p)).join('')}</div>`;
+  $('#body').scrollTop=0}
+
+/* ---------- route view ---------- */
+function openRoute(id){const r=ROUTES.find(x=>x.id===id);active=r;selId=null;view={type:'route',id};drawRoutes();refreshPins();
+  openSheet();
+  const d=dec(r.line,1e5),ll=[];for(let i=0;i<d.length;i+=2)ll.push([d[i],d[i+1]]);
+  const sb=innerWidth>=900?20:H.half+20,pl=innerWidth>=900?430:30;
+  setTimeout(()=>map.fitBounds(L.latLngBounds(ll),{paddingTopLeft:[pl,130],paddingBottomRight:[70,sb],maxZoom:17}),60);
+  render()}
+function renderRoute(id){const r=ROUTES.find(x=>x.id===id),stops=r.stops.map(findP);
+  const g=stops.length>1?`https://www.google.com/maps/dir/?api=1&origin=${stops[0].lat},${stops[0].lon}&destination=${stops.at(-1).lat},${stops.at(-1).lon}&waypoints=${stops.slice(1,-1).map(s=>s.lat+','+s.lon).join('|')}&travelmode=walking`
+    :r.ends?`https://www.google.com/maps/dir/?api=1&destination=${r.ends[0][0]},${r.ends[0][1]}&travelmode=transit`:'';
+  const dy=r.id==='dyker'?['Start: 83rd St & 11th Ave','Along 83rd St to 13th Ave','Up to 84th St, back along to 11th Ave','Up to 85th St, along to 13th Ave','Up to 86th St, back to 11th Ave: finish']:null;
+  $('#body').innerHTML=`<div class="det" style="--c:${r.color}"><button class="back" data-a="back">← All routes</button>
+  ${r.xmas?'<div><span class="tag">Christmas</span></div>':''}<h2>${esc(r.name)}</h2>
+  <p>${esc(r.blurb)}</p><div class="flag">${r.km} km · about ${mins(r.km*1000)} min of walking</div><div class="note">${esc(r.when)}</div>
+  <div class="acts">${g?`<a class="btn pri" href="${g}" target="_blank" rel="noopener">${r.ends?'Get there (Google Maps)':'Open in Google Maps'}</a>`:''}<button class="btn" data-a="clear">Hide route</button></div>
+  <ol class="stops">${dy?dy.map((s,i)=>`<li><span class="n">${i+1}</span><button class="nm" data-p="dyker">${esc(s)}</button><span class="leg">${i<4?fmtLeg(i===0?r.legs[0]:r.legs[2*i-1]+r.legs[2*i]):''}</span></li>`).join('')
+    :stops.map((p,i)=>`<li><span class="n">${i+1}</span><button class="nm" data-p="${p.id}">${esc(p.name)}</button><small>${esc(p.tip)}</small><span class="leg">${i<r.legs.length?'↓ '+fmtLeg(r.legs[i]):'Finish'}</span></li>`).join('')}</ol></div>`;
+  $('#body').scrollTop=0}
+const actions={
+  back(){if(view?.type==='route'){active=null;drawRoutes()}view=null;selId=null;refreshPins();render()},
+  clear(){active=null;view=null;drawRoutes();refreshPins();render()},
+  async been(id){if(!canSave()){toast('Marking places as been needs signal');return}
+    const was=visited.has(id);was?visited.delete(id):visited.add(id);refreshPins();render();
+    if(STANDALONE){LS.set('nyc-visited',[...visited]);return}
+    try{was?await db.doc('visited/'+id).delete():await db.doc('visited/'+id).set({at:Date.now()})}
+    catch(e){was?visited.add(id):visited.delete(id);refreshPins();render();toast('Couldn’t save that. Check your signal')}},
+  del(id){const p=findP(id);$('#cText').textContent=STANDALONE?`“${p.name}” will be removed from this phone.`:`“${p.name}” will be removed for everyone using this map.`;$('#confirm').showModal();
+    $('#cYes').onclick=async()=>{$('#confirm').close();if(STANDALONE){LS.set('nyc-added',LS.get('nyc-added',[]).filter(v=>'u-'+v.id!==id));loadLocal();view=null;selId=null;refreshPins();render();toast('Removed');return}try{await db.doc('places/'+id.slice(2)).delete();view=null;selId=null;render();toast('Removed')}catch(e){toast('Couldn’t remove it. Check your signal')}};$('#cNo').onclick=()=>$('#confirm').close()}};
+
+/* ---------- where am I (works in the phone version; Claude pages can't read location) ---------- */
+map.createPane('me').style.zIndex=450;
+let meDot=null,meAcc=null,watchId=null,follow=false;
+if(STANDALONE&&'geolocation' in navigator){$('#locBtn').hidden=false}
+function showMe(pos){const {latitude:lat,longitude:lon,accuracy:acc}=pos.coords,first=!me;me={lat,lon,acc};
+  if(!meDot){meAcc=L.circle([lat,lon],{pane:'me',radius:acc,color:'#1a73e8',weight:1,fillColor:'#1a73e8',fillOpacity:.12,interactive:false}).addTo(map);
+    meDot=L.circleMarker([lat,lon],{pane:'me',radius:8,color:'#fff',weight:3,fillColor:'#1a73e8',fillOpacity:1}).addTo(map);meDot.on('click',()=>toast(`You’re here (±${Math.round(acc)} m)`))}
+  else{meDot.setLatLng([lat,lon]);meAcc.setLatLng([lat,lon]).setRadius(acc)}
+  if(follow){follow=false;const inNYC=lat>40.5&&lat<40.95&&lon>-74.3&&lon<-73.65;
+    if(inNYC)map.setView([lat,lon],Math.max(map.getZoom(),16));else toast('You’re outside New York right now. The blue dot will show once you’re there',4000)}
+  if(first&&(tab==='places'||view?.type==='place'))render()}
+$('#locBtn').onclick=()=>{
+  if(watchId!==null&&me){map.setView([me.lat,me.lon],Math.max(map.getZoom(),16));return}
+  follow=true;$('#locBtn').classList.add('on');toast('Finding you…',1500);
+  watchId=navigator.geolocation.watchPosition(showMe,err=>{
+    toast(err.code===1?'Location is switched off for this app. Turn it on in Settings › Privacy & Security › Location Services › Safari Websites':'Couldn’t find your location. Try again outside',5000);
+    navigator.geolocation.clearWatch(watchId);watchId=null;follow=false;$('#locBtn').classList.remove('on')},{enableHighAccuracy:true,maximumAge:15000,timeout:20000})};
+
+/* ---------- fit buttons ---------- */
+$('#fitHotel').onclick=()=>{map.setView([HOTEL.lat,HOTEL.lon],16);openPlace('grayson')};
+$('#fitAll').onclick=()=>{const ps=all().filter(matches);map.fitBounds(L.latLngBounds(ps.map(p=>[p.lat,p.lon])),{paddingTopLeft:[20,120],paddingBottomRight:[20,sheetH()]})};
+map.on('click',()=>{if(picking)return;if(view?.type==='place'){view=null;selId=null;refreshPins();render()}if(innerWidth<900)setSheet('mini')});
+
+/* ---------- shared data: added places & been-there ticks ---------- */
+if(!STANDALONE)(async()=>{
+  try{db=await claude.use('db')}catch(e){db=null}
+  if(!db)return;
+  const t=setTimeout(()=>{if(!dbReady)toast('Shared places can’t be reached yet. You may be offline',3500)},10000);
+  db.collection('places').onSnapshot(s=>{dbReady=true;clearTimeout(t);
+    added=s.docs.map(d=>mkAdded(d.id,d.data()||{})).filter(Boolean);
+    refreshPins();if(!view)render();else if(view.type==='place'&&!findP(view.id)){view=null;render()}},
+    ()=>{dbReady=true;clearTimeout(t)});
+  db.collection('visited').onSnapshot(s=>{visited=new Set(s.docs.map(d=>d.id));refreshPins();if(view?.type==='place'||tab==='places')render()},()=>{});
+})();
+/* ---------- add a place ---------- */
+let picking=false,newLL=null,newAddr='',newArea='';
+$('#fCat').innerHTML=Object.entries(CATS).filter(([k])=>!['hotel'].includes(k)).map(([k,v])=>`<option value="${k}"${k==='added'?' selected':''}>${v.label==='Added'?'Other':v.label}</option>`).join('');
+try{$('#fBy').value=localStorage.getItem('nycmap-by')||''}catch(e){}
+if(STANDALONE)$('#dlgNote').textContent='Saved on this phone, and works without signal.';
+$('#addBtn').onclick=()=>{if(!canSave()){toast('Adding places needs signal (and being signed in to Claude). Try again when you’re online.',4200);return}
+  $('#fErr').textContent='';$('#dlg').showModal()};
+$('#fCancel').onclick=()=>$('#dlg').close();
+const gq=()=>{const n=($('#fFind').value||$('#fName').value).trim();$('#fGmaps').href='https://www.google.com/maps/search/?api=1&query='+encodeURIComponent((n||'')+' New York')};
+$('#fName').addEventListener('input',gq);$('#fFind').addEventListener('input',gq);gq();
+/* find a place by name (phone version): OpenStreetMap's free search, one request per tap */
+if(STANDALONE)$('#findBox').hidden=false;
+const guessCat=r=>{const t=(r.type||'')+' '+(r.category||''),cu=(r.extratags?.cuisine||'').toLowerCase(),n=(r.name||'').toLowerCase();
+  if(/pizza/.test(cu+n))return'pizza';if(/bagel/.test(cu+n))return'bagels';if(/dumpling/.test(cu+n))return'dumplings';
+  if(/jazz/.test(n)||r.extratags?.live_music==='yes')return'jazz';if(/bakery|pastry|cake|confectionery/.test(t+cu))return'cake';
+  if(/cafe|coffee/.test(t+cu))return'coffee';if(/breakfast|pancake|diner/.test(cu+n))return'breakfast';
+  if(/shop|mall|department_store/.test(t))return'shops';if(/viewpoint|attraction|aerialway/.test(t))return'views';return'added'};
+const fmtAddr=a=>{if(!a)return'';const st=[a.house_number,a.road].filter(Boolean).join(' ');return[st,a.neighbourhood||a.suburb||a.city_district].filter(Boolean).join(', ')};
+let finding=false;
+async function findPlace(){const q=$('#fFind').value.trim();if(!q||finding)return;finding=true;$('#fFindGo').disabled=true;$('#fResults').innerHTML='<div class="note">Searching…</div>';
+  try{const u='https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&extratags=1&limit=6&countrycodes=us&bounded=1&viewbox=-74.10,40.92,-73.70,40.54&q='+encodeURIComponent(q);
+    const res=await fetch(u,{headers:{'Accept-Language':'en'}});if(!res.ok)throw 0;const list=await res.json();
+    if(!list.length){$('#fResults').innerHTML='<div class="note">Nothing found. Try a shorter name, or use Google Maps and paste the link below.</div>';return}
+    $('#fResults').innerHTML=list.map((r,i)=>`<button type="button" class="res" data-i="${i}"><b>${esc(r.name||r.display_name.split(',')[0])}</b><small>${esc(fmtAddr(r.address)||r.display_name.split(',').slice(1,3).join(','))} · ${esc((r.type||'').replace(/_/g,' '))}</small></button>`).join('');
+    $('#fResults').onclick=e=>{const b=e.target.closest('.res');if(!b)return;const r=list[+b.dataset.i];
+      newLL=[+(+r.lat).toFixed(6),+(+r.lon).toFixed(6)];newAddr=fmtAddr(r.address)||r.display_name.split(',').slice(0,3).join(',');newArea=r.address?.neighbourhood||r.address?.suburb||'';
+      $('#fName').value=(r.name||$('#fName').value||q).slice(0,80);const c=guessCat(r);$('#fCat').value=c;
+      if(!$('#fTip').value.trim()){const cu=r.extratags?.cuisine;$('#fTip').value=[(r.type||'').replace(/_/g,' '),cu&&cu.replace(/[_;]/g,', ')].filter(Boolean).join(' · ')}
+      $('#fLocSt').textContent='Found: '+newAddr+' ✓';$('#fResults').innerHTML='';gq()}}
+  catch(e){$('#fResults').innerHTML='<div class="note">Search needs signal. You can still pick the spot on the map.</div>'}
+  finally{finding=false;$('#fFindGo').disabled=false}}
+$('#fFindGo').onclick=findPlace;$('#fFind').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();findPlace()}});
+$('#fPick').onclick=()=>{$('#dlg').close();picking=true;$('#cross').style.display='block';$('#pickbar').style.display='flex';sheet.style.display='none';$('#fabs').style.display='none'};
+const endPick=()=>{picking=false;$('#cross').style.display='none';$('#pickbar').style.display='none';sheet.style.display='';$('#fabs').style.display='';$('#dlg').showModal()};
+$('#pickOk').onclick=()=>{newAddr='';newArea='';const s=map.getSize(),c=map.containerPointToLatLng([s.x/2,s.y/2]);newLL=[+c.lat.toFixed(6),+c.lng.toFixed(6)];$('#fLocSt').textContent='Set on the map ✓';$('#fPaste').value='';endPick()};
+$('#pickCancel').onclick=endPick;
+const parseLL=s=>{let m=s.match(/@(-?\d+\.\d+),(-?\d+\.\d+)/)||s.match(/!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/)||s.match(/[?&](?:q|query|ll|destination|daddr)=(-?\d+\.\d+)(?:,|%2C)\s*(-?\d+\.\d+)/)||s.match(/^\s*(-?\d{1,2}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)\s*$/);
+  if(!m)return null;const a=+m[1],b=+m[2];return a>40&&a<41.2&&b>-74.4&&b<-73.5?[a,b]:null};
+$('#fPaste').oninput=e=>{const v=e.target.value.trim();if(!v)return;const ll=parseLL(v);
+  if(ll){newLL=ll;newAddr='';$('#fLocSt').textContent='Found in the link ✓'}else $('#fLocSt').textContent=/goo\.gl|maps\.app/.test(v)?'Short links can’t be read here. Open it, then copy the full link, or pick on the map':'No coordinates found in that'};
+$('#addForm').onsubmit=async e=>{e.preventDefault();const name=$('#fName').value.trim();
+  if(!name){$('#fErr').textContent='Give it a name';return}if(!newLL){$('#fErr').textContent='Set where it is: pick on the map or paste a link';return}
+  const by=$('#fBy').value.trim();try{localStorage.setItem('nycmap-by',by)}catch(e){}
+  $('#fSave').disabled=true;
+  const rec={name,tip:$('#fTip').value.trim(),cat:$('#fCat').value,lat:newLL[0],lon:newLL[1],by,at:Date.now(),addr:newAddr||'',area:newArea||''};
+  try{let nid;
+    if(STANDALONE){nid='l'+Date.now().toString(36);if(!LS.set('nyc-added',LS.get('nyc-added',[]).concat([{id:nid,...rec}])))throw {code:'storage'};loadLocal();refreshPins()}
+    else{const ref=db.collection('places').doc();await ref.set(rec);nid=ref.id}
+    $('#dlg').close();$('#addForm').reset();$('#fBy').value=by;$('#fLocSt').textContent='Not set yet';const ll=newLL;newLL=null;newAddr=newArea='';$('#fResults').innerHTML='';toast(STANDALONE?'Saved on this phone':'Added for both of you');map.setView(ll,16);setTimeout(()=>openPlace('u-'+nid),400)}
+  catch(err){$('#fErr').textContent=err?.code==='storage'?'Couldn’t save on this phone (private browsing?)':err?.code==='invalid_argument'?'This map is view-only for you, so you can’t add places':'Couldn’t save. Check your signal and try again'}
+  finally{$('#fSave').disabled=false}};
+
+/* ---------- go ---------- */
+drawRoutes();refreshPins();render();placeFabs();
+document.fonts?.ready.then(drawLabels);
+}
+</script>
+<script>if("serviceWorker" in navigator)addEventListener("load",()=>navigator.serviceWorker.register("sw.js").catch(()=>{}))</script>
+</body>
+</html>
